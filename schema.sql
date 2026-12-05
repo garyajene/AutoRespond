@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS templates (
     html text NOT NULL
 );
 ALTER TABLE templates ADD COLUMN IF NOT EXISTS category text;
+ALTER TABLE templates ADD COLUMN IF NOT EXISTS library_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS templates_library_key ON templates(library_key);
 CREATE TABLE IF NOT EXISTS template_seed_batches (
     name text PRIMARY KEY
 );

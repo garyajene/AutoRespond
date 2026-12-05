@@ -1,10 +1,18 @@
-{% set gallery_url = url_for('dashboard', section='templates', q=query or none, category=category or none) %}
-{% if preview %}
+{% set gallery_url = url_for('dashboard', section='templates', picker=1 if picker else none, q=query or none, category=category or none) %}
+{% if chosen %}
+<section class="card">
+  <h2>Template saved</h2>
+  <p>{{ chosen.name }}</p>
+  <button type="button" id="choose-template" data-id="{{ chosen.id }}" data-name="{{ chosen.name }}">Use saved template</button>
+  <a href="{{ gallery_url }}">Back to templates</a>
+</section>
+<script src="{{ url_for('static', filename='template-picker.js') }}" defer></script>
+{% elif preview %}
 <section class="card template-preview">
   <a href="{{ gallery_url }}">Back to templates</a>
   <div class="split">
     <div><p class="muted template-category">{{ preview.category }}</p><h2>{{ preview.name }}</h2></div>
-    <a class="template-button" href="{{ url_for('dashboard', section='templates', use=preview.id, q=query or none, category=category or none) }}">Use This Template</a>
+    <a class="template-button" href="{{ url_for('dashboard', section='templates', picker=1 if picker else none, use=preview.id, q=query or none, category=category or none) }}">Use This Template</a>
   </div>
   <iframe sandbox referrerpolicy="no-referrer" title="Full preview of {{ preview.name }}" src="{{ url_for('template_preview', template_id=preview.id) }}"></iframe>
 </section>
@@ -17,20 +25,23 @@
   </div>
   <p class="muted">{{ item.name }}</p>
   <div class="editor-grid">
-    <form id="template-editor" method="post" action="{{ url_for('manage', section='templates', action='save') }}">
+    <form id="template-editor" method="post" enctype="multipart/form-data" action="{{ url_for('manage', section='templates', action='save', picker=1 if picker else none) }}">
       <input type="hidden" name="csrf" value="{{ session.csrf }}">
-      {% if not source %}<input type="hidden" name="id" value="{{ item.id }}">{% endif %}
+      {% if source %}<input type="hidden" name="source_id" value="{{ source.id }}">
+      {% else %}<input type="hidden" name="id" value="{{ item.id }}">{% endif %}
       <label>Template name<input name="name" maxlength="200" value="{{ (item.name ~ ' copy')[:200] if source else item.name }}" required></label>
       <label>Category<select name="category">
         {% for option in TEMPLATE_CATEGORIES %}<option{% if option == item.category %} selected{% endif %}>{{ option }}</option>{% endfor %}
       </select></label>
-      <p class="muted">Give each project’s version its own name so you can find it when creating a campaign.</p>
+      {% if item.category in ('Authentication', 'Account', 'Transactional') %}
+      <p class="muted">Replace example links and codes with your own. AutoSponder only fills the unsubscribe link.</p>
+      {% endif %}
       <div id="visual-fields"></div>
       <details>
         <summary>Advanced HTML</summary>
         <label>Email HTML<textarea id="template-html" name="html" rows="10" required>{{ item.html }}</textarea></label>
       </details>
-      <button type="submit">{{ 'Save as New Template' if source else 'Save template' }}</button>
+      <button type="submit">{{ 'Save and select template' if picker else 'Save as New Template' if source else 'Save template' }}</button>
     </form>
     <section>
       <h3>Preview</h3>
@@ -38,7 +49,7 @@
       <iframe id="editor-preview" name="editor-preview" sandbox referrerpolicy="no-referrer" title="Template preview" src="{{ url_for('template_preview', template_id=item.id) }}"></iframe>
     </section>
   </div>
-  <form id="preview-request" method="post" action="{{ url_for('template_preview') }}" target="editor-preview" hidden>
+  <form id="preview-request" method="post" enctype="multipart/form-data" action="{{ url_for('template_preview') }}" target="editor-preview" hidden>
     <input type="hidden" name="csrf" value="{{ session.csrf }}">
     <input type="hidden" name="html">
   </form>
@@ -48,13 +59,14 @@
 <section class="card template-toolbar">
   <form method="get" class="fields">
     <label>Search templates<input type="search" name="q" value="{{ query }}" placeholder="Search by name or category"></label>
+    {% if picker %}<input type="hidden" name="picker" value="1">{% endif %}
     {% if category %}<input type="hidden" name="category" value="{{ category }}">{% endif %}
     <button type="submit">Search</button>
-    {% if query %}<a href="{{ url_for('dashboard', section='templates', category=category or none) }}">Clear search</a>{% endif %}
+    {% if query %}<a href="{{ url_for('dashboard', section='templates', picker=1 if picker else none, category=category or none) }}">Clear search</a>{% endif %}
   </form>
   <nav class="pills" aria-label="Template categories">
     {% for option in ('',) + TEMPLATE_CATEGORIES %}
-    <a class="pill list-link" {% if category == option %}aria-current="page"{% endif %} href="{{ url_for('dashboard', section='templates', category=option or none, q=query or none) }}">{{ option or 'All templates' }}</a>
+    <a class="pill list-link" {% if category == option %}aria-current="page"{% endif %} href="{{ url_for('dashboard', section='templates', picker=1 if picker else none, category=option or none, q=query or none) }}">{{ option or 'All templates' }}</a>
     {% endfor %}
   </nav>
 </section>
@@ -62,14 +74,20 @@
 <div class="template-grid">
   {% for item in rows %}
   <article class="template-card">
-    <a class="template-card-preview" href="{{ url_for('dashboard', section='templates', preview=item.id, q=query or none, category=category or none) }}" aria-label="Preview {{ item.name }}">
+    <a class="template-card-preview" href="{{ url_for('dashboard', section='templates', picker=1 if picker else none, preview=item.id, q=query or none, category=category or none) }}" aria-label="Preview {{ item.name }}">
+      {% if item.library %}
+      <img loading="lazy" alt="" src="{{ url_for('static', filename='template-library/' ~ item.library.thumbnail) }}">
+      {% else %}
       <iframe sandbox inert tabindex="-1" aria-hidden="true" loading="lazy" title="Thumbnail of {{ item.name }}" referrerpolicy="no-referrer" src="{{ url_for('template_preview', template_id=item.id) }}"></iframe>
+      {% endif %}
     </a>
     <div class="template-card-info">
       <span class="muted template-category">{{ item.category }}</span>
-      <h2><a href="{{ url_for('dashboard', section='templates', preview=item.id, q=query or none, category=category or none) }}">{{ item.name }}</a></h2>
-      {% if item.name not in STARTER_CATEGORIES %}
-      <a href="{{ url_for('dashboard', section='templates', edit=item.id, q=query or none, category=category or none) }}">Edit template</a>
+      <h2><a href="{{ url_for('dashboard', section='templates', picker=1 if picker else none, preview=item.id, q=query or none, category=category or none) }}">{{ item.name }}</a></h2>
+      {% if item.library_key or picker %}
+      <a href="{{ url_for('dashboard', section='templates', picker=1 if picker else none, use=item.id, q=query or none, category=category or none) }}">Edit Template<span class="sr-only"> {{ item.name }} as a copy</span></a>
+      {% else %}
+      <a href="{{ url_for('dashboard', section='templates', edit=item.id, q=query or none, category=category or none) }}">Edit Template<span class="sr-only"> {{ item.name }}</span></a>
       {% endif %}
     </div>
   </article>
@@ -78,6 +96,7 @@
 {% else %}
 <p class="card muted">{{ 'No matching templates.' if category or query else 'No templates saved yet.' }}</p>
 {% endif %}
+{% if not picker %}
 <details class="card template-create">
   <summary>Create template from HTML</summary>
   <form method="post" action="{{ url_for('manage', section='templates', action='save') }}">
@@ -91,4 +110,5 @@
     <button type="submit">Save template</button>
   </form>
 </details>
+{% endif %}
 {% endif %}

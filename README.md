@@ -22,10 +22,12 @@ The default unsubscribe origin is the existing Railway URL. Override it with `AP
 
 For SES delivery, bounce and complaint events, optionally set `SES_CONFIGURATION_SET` to an existing configuration set with event publishing enabled. Process a trusted SES event JSON file, or its SNS notification envelope, with `python -m flask --app app apply-ses-event event.json`. Phase 1 uses operator-driven event ingestion. Permanent bounces and complaints suppress further email for the contact.
 
-## Starter email templates
+## Email template library
 
-AutoSponder installs three editable templates on its first startup with this update: **Starter: Newsletter**, **Starter: Product Announcement**, and **Starter: Promotional Email**. Later startups preserve edits and renamed templates.
+AutoSponder installs the complete 50-design catalog on startup. Existing customized templates stay available. Pristine starters with no campaign or sequence references are upgraded in place to their corresponding full designs; edited or referenced starters are kept separately.
 
-To keep a separate version for T-Shirt Help Desk, Pixelnoise, or another project, open a starter and copy its HTML, then create a template with a project-specific name. Replace the example copy, `example.com` links, and mailing address. Keep `{{unsubscribe_url}}` so AutoSponder inserts the recipient’s unsubscribe link.
+Open **Templates** to browse, search, and preview the designs. Choose **Use This Template** to customize a copy. In a campaign or sequence step, **Browse template gallery** opens the same editor, then selects the saved copy in the form. Save the campaign or step to attach it. Give each brand's copy its own name.
 
-The starters adapt [AI Newsletter](https://github.com/nirajrajgor/email-templates/blob/cf5c6e3/templates/ai-newsletter.html), [Product Announcements](https://github.com/nirajrajgor/email-templates/blob/cf5c6e3/templates/product-announcements.html), and [Promotional Offer](https://github.com/nirajrajgor/email-templates/blob/cf5c6e3/templates/promotional-offer.html) from Niraj Rajgor’s email-templates project. The [MIT license](starter_templates/LICENSE) is bundled with the sources and included in each installed template’s HTML.
+Replace example content and links before using a design. Authentication and transactional layouts are reusable email designs. AutoSponder does not generate provider-specific verification links or codes; replace those example values with your own content. AutoSponder fills the unsubscribe link through its existing mail integration.
+
+The HTML, template metadata and thumbnails come from [Niraj Rajgor’s email-templates project](https://github.com/nirajrajgor/email-templates/tree/cf5c6e34068c6282e1e4c354791d5fcce9267b21) under the [MIT license](template_library/LICENSE). Installed templates keep the source layout and image references and include the MIT notice. Full previews and delivered emails load the original remote images when their hosts and the viewer's email client allow them.

@@ -98,3 +98,12 @@ details form { margin-top: .8rem; }
 @media (max-width: 760px) {
   .editor-grid { grid-template-columns: minmax(0, 1fr); }
 }
+.template-card-preview img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.template-select { display: grid; min-width: 0; gap: .45rem; flex: 1 1 12rem; }
+.template-select button { font-size: .88rem; }
+#template-picker { width: min(1050px, 94vw); max-width: none; padding: .85rem; color: var(--ink); border: 1px solid var(--line); border-radius: .75rem; }
+#template-picker::backdrop { background: rgb(15 29 45 / .58); }
+#template-picker > .split { margin-bottom: .65rem; }
+#template-picker h2 { margin: 0; }
+#template-picker iframe { display: block; width: 100%; height: min(76vh, 820px); border: 1px solid var(--line); border-radius: .5rem; }
+.template-picker-page { padding: .85rem; }

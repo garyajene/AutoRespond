@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Choose an email template · AutoSponder{% endblock %}
+{% block body %}
+<main class="template-picker-page">
+  {% for message in get_flashed_messages() %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
+  {% include 'template_gallery.html' %}
+</main>
+{% endblock %}
