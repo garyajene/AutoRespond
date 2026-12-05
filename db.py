@@ -18,6 +18,14 @@ def initialize():
         db.execute("SELECT pg_advisory_xact_lock(681270235)")
         db.execute(Path(__file__).with_name("schema.sql").read_text())
         install_library(db)
+        db.execute("""
+            UPDATE campaigns c SET email_html=t.html FROM templates t
+            WHERE c.template_id=t.id AND c.email_html IS NULL
+            """)
+        db.execute("""
+            UPDATE sequence_steps s SET email_html=t.html FROM templates t
+            WHERE s.template_id=t.id AND s.email_html IS NULL
+            """)
 
 
 def unsubscribe(db, contact_id, reason):

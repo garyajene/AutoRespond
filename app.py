@@ -10,12 +10,13 @@ from functools import wraps
 
 import click
 from flask import (
-    Flask, abort, flash, redirect, render_template, request, session, url_for,
+    Flask, Response, abort, flash, redirect, render_template, request, session, url_for,
 )
 from werkzeug.middleware.proxy_fix import ProxyFix
 from psycopg import Error, OperationalError
 
 from db import connect, initialize, unsubscribe
+from media import MEDIA_LOCK, filename, image_details, image_in_use, read_upload
 from template_library import CATALOG
 
 app = Flask(__name__)
@@ -32,7 +33,7 @@ if os.getenv("RAILWAY_ENVIRONMENT_ID"):
     app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
 
 EMAIL = re.compile(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+")
-VIEWS = ("overview", "contacts", "campaigns", "templates", "autoresponders")
+VIEWS = ("overview", "contacts", "campaigns", "templates", "autoresponders", "media-library")
 TEMPLATE_CATEGORIES = (
     "Newsletter", "Marketing", "Product Announcements", "Welcome", "Ecommerce",
     "Transactional", "Account", "Authentication", "Custom",
@@ -54,21 +55,37 @@ def security_headers(response):
     )
     section = (request.view_args or {}).get("section")
     if request.endpoint == "dashboard":
-        if section in ("contacts", "templates", "campaigns", "autoresponders"):
+        if section in ("contacts", "templates", "campaigns", "autoresponders", "media-library"):
             response.headers["Content-Security-Policy"] += "; script-src 'self'"
         if section in ("templates", "campaigns", "autoresponders"):
             response.headers["Content-Security-Policy"] += "; frame-src 'self'"
         if section == "templates":
             response.headers["Content-Security-Policy"] += "; img-src 'self'"
+            if any(request.args.get(key) for key in ("use", "edit", "campaign_email", "step_email", "build")):
+                response.headers["Content-Security-Policy"] = (
+                    response.headers["Content-Security-Policy"]
+                    .replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
+                    .replace("img-src 'self'", "img-src 'self' https: data: blob:")
+                    .replace("frame-src 'self'", "frame-src 'self' blob:")
+                    + "; connect-src 'self'; font-src 'self' data:"
+                )
             if request.args.get("picker") == "1":
                 response.headers["Content-Security-Policy"] = response.headers["Content-Security-Policy"].replace(
                     "frame-ancestors 'none'", "frame-ancestors 'self'",
                 )
+        if section == "media-library":
+            response.headers["Content-Security-Policy"] += "; img-src 'self' https:; connect-src 'self'"
+    if request.endpoint == "public_image" and response.status_code == 200:
+        response.headers["Cache-Control"] = "public, max-age=3600"
     if request.endpoint == "template_preview" and response.status_code == 200:
         response.headers["Content-Security-Policy"] = (
             "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; "
             "form-action 'none'; frame-ancestors 'self'; base-uri 'none'"
         )
+        if os.getenv("LOCAL_HTTP") == "1":
+            response.headers["Content-Security-Policy"] = response.headers["Content-Security-Policy"].replace(
+                "img-src https: data:", "img-src https: http: data:",
+            )
     return response
 
 
@@ -141,6 +158,8 @@ def opt_out(token):
 def dashboard(section="overview"):
     if section not in VIEWS:
         abort(404)
+    if section == "media-library":
+        return render_template("dashboard.html", section=section, VIEWS=VIEWS)
     try:
         page = max(1, min(1000000, int(request.args.get("page", 1))))
         selected = int(request.args["edit"]) if request.args.get("edit") else None
@@ -188,6 +207,7 @@ def dashboard(section="overview"):
             steps = db.execute("SELECT * FROM sequence_steps ORDER BY day").fetchall()
         else:
             category = request.args.get("category", "")
+            blank = request.args.get("build") == "1"
             by_id = {item["id"]: item for item in templates}
             for template in templates:
                 template["category"] = template["category"] or STARTER_CATEGORIES.get(template["name"], "Custom")
@@ -196,9 +216,26 @@ def dashboard(section="overview"):
             source = by_id.get(request.args.get("use", type=int))
             chosen = by_id.get(request.args.get("chosen", type=int)) if picker else None
             forms = by_id.get(selected)
+            campaign_email = request.args.get("campaign_email", type=int) if picker else None
+            step_email = request.args.get("step_email", type=int) if picker else None
+            if campaign_email is not None:
+                saved_email = db.execute("""
+                    SELECT template_id, email_html, name FROM campaigns
+                    WHERE id=%s AND status IN ('draft', 'scheduled')
+                    """, (campaign_email,)).fetchone()
+            elif step_email is not None:
+                saved_email = db.execute("""
+                    SELECT template_id, email_html, subject AS name FROM sequence_steps WHERE id=%s
+                    """, (step_email,)).fetchone()
+            else:
+                saved_email = None
+            if (campaign_email is not None or step_email is not None) and saved_email is None:
+                abort(404)
+            if saved_email:
+                source = dict(by_id[saved_email["template_id"]], name=saved_email["name"], html=saved_email["email_html"])
             if forms and (forms["library_key"] or picker):
                 return redirect(url_for("dashboard", section="templates", use=forms["id"], picker=1 if picker else None))
-            if editor := source or forms:
+            if (editor := source or forms) and not editor.get("html"):
                 editor["html"] = db.execute("SELECT html FROM templates WHERE id=%s", (editor["id"],)).fetchone()["html"]
             rows = [
                 item for item in templates
@@ -230,6 +267,79 @@ def template_preview(template_id):
             abort(404)
         html = template["html"]
     return html.replace("{{unsubscribe_url}}", "#"), 200, {"Content-Type": "text/html; charset=utf-8"}
+
+
+@app.get("/media/images/<uuid:image_id>")
+def public_image(image_id):
+    with connect() as db:
+        row = db.execute("SELECT image_data, mime_type FROM media_images WHERE id=%s", (image_id,)).fetchone()
+    if row is None:
+        abort(404)
+    return Response(row["image_data"], mimetype=row["mime_type"])
+
+
+@app.route("/media/api", methods=["GET", "POST"])
+@admin
+def media_collection():
+    try:
+        with connect() as db:
+            if request.method == "GET":
+                rows = db.execute("""
+                    SELECT id,filename,mime_type,file_size,uploaded_at FROM media_images ORDER BY uploaded_at DESC
+                    """).fetchall()
+                return {"images": [image_details(row) for row in rows]}
+            name, data, mime = read_upload(request.files.get("image"))
+            row = db.execute("""
+                INSERT INTO media_images(filename,image_data,mime_type,file_size) VALUES (%s,%s,%s,%s)
+                RETURNING id,filename,mime_type,file_size,uploaded_at
+                """, (name, data, mime, len(data))).fetchone()
+    except ValueError as error:
+        return {"error": str(error)}, 400
+    except Error:
+        return {"error": "The media library could not be reached. Try again."}, 503
+    return {"image": image_details(row)}, 201
+
+
+@app.post("/media/api/<uuid:image_id>/<action>")
+@admin
+def manage_image(image_id, action):
+    if action not in ("rename", "delete"):
+        abort(404)
+    try:
+        with connect() as db:
+            if action == "rename":
+                row = db.execute("""
+                    UPDATE media_images SET filename=%s WHERE id=%s
+                    RETURNING id,filename,mime_type,file_size,uploaded_at
+                    """, (filename(request.form.get("filename", "")), image_id)).fetchone()
+            else:
+                db.execute("SELECT pg_advisory_xact_lock(%s)", (MEDIA_LOCK,))
+                if image_in_use(db, image_id):
+                    return {"error": "This image is used by a template, campaign, sequence step, or email history."}, 409
+                row = db.execute("DELETE FROM media_images WHERE id=%s RETURNING id", (image_id,)).fetchone()
+    except ValueError as error:
+        return {"error": str(error)}, 400
+    except Error:
+        return {"error": "The image could not be saved. Try again."}, 503
+    if row is None:
+        return {"error": "Image not found."}, 404
+    return {"image": image_details(row)} if action == "rename" else {"deleted": str(image_id)}
+
+
+def lock_media_references(db, html):
+    db.execute("SELECT pg_advisory_xact_lock_shared(%s)", (MEDIA_LOCK,))
+    images = set(re.findall(r"/media/images/([0-9a-fA-F-]{36})(?![0-9a-fA-F-])", html))
+    for image_id in images:
+        if not db.execute("SELECT id FROM media_images WHERE id::text=lower(%s)", (image_id,)).fetchone():
+            raise ValueError("An image in this email was removed from the media library. Replace it and save again.")
+
+
+def template_html(db, template_id):
+    record = db.execute("SELECT html FROM templates WHERE id=%s", (template_id,)).fetchone()
+    if record is None:
+        raise ValueError("Choose an existing template.")
+    lock_media_references(db, record["html"])
+    return record["html"]
 
 
 def required(name, limit=200):
@@ -300,6 +410,7 @@ def manage(section, action):
         abort(404)
     importing = section == "contacts" and action == "import"
     picking = section == "templates" and request.args.get("picker") == "1"
+    builder_save = section == "templates" and request.form.get("builder") == "1"
     error_category = "import-error" if importing else "message"
     save_error = "The change could not be saved. Check the selections and try again."
     try:
@@ -313,19 +424,28 @@ def manage(section, action):
     except csv.Error as error:
         flash(f"Invalid CSV format: {error}.", error_category)
     except ValueError as error:
+        if builder_save:
+            return {"error": str(error)}, 400
         flash(str(error), error_category)
     except OperationalError:
+        if builder_save:
+            return {"error": "The database is temporarily unavailable. Your edits are still open."}, 503
         if importing:
             return render_template("import_unavailable.html"), 503
         flash(save_error, error_category)
     except Error:
+        if builder_save:
+            return {"error": save_error}, 503
         flash("PostgreSQL rejected the import. No contacts or lists were saved." if importing else save_error,
               error_category)
     else:
         if section == "templates":
             if picking:
-                return redirect(url_for("dashboard", section="templates", picker=1, chosen=message))
+                destination = url_for("dashboard", section="templates", picker=1, chosen=message)
+                return {"redirect": destination} if builder_save else redirect(destination)
             flash("Template saved.")
+            if builder_save:
+                return {"redirect": url_for("dashboard", section="templates")}
         else:
             flash(message, "import-success" if importing else "message")
     if picking:
@@ -439,6 +559,7 @@ def save_content(db, section, action):
         if category and category not in TEMPLATE_CATEGORIES:
             raise ValueError("Choose a template category.")
         values = required("name"), required("html", 500000), category
+        lock_media_references(db, values[1])
         if record_id:
             template = db.execute("""
                 UPDATE templates SET name=%s, html=%s, category=coalesce(%s, category)
@@ -454,30 +575,46 @@ def save_content(db, section, action):
     elif section == "campaigns":
         schedule = request.form.get("schedule")
         scheduled_at = datetime.fromisoformat(schedule).replace(tzinfo=timezone.utc) if schedule else None
+        template_id = int(required("template_id"))
+        attached = db.execute("SELECT template_id, email_html FROM campaigns WHERE id=%s", (record_id,)).fetchone() if record_id else None
+        html = attached["email_html"] if attached and attached["template_id"] == template_id else None
+        if html is None:
+            html = template_html(db, template_id)
+        else:
+            lock_media_references(db, html)
         values = (required("name"), required("subject"), int(required("list_id")),
-                  int(required("template_id")), "scheduled" if schedule else "draft", scheduled_at)
+                  template_id, "scheduled" if schedule else "draft", scheduled_at, html)
         if record_id:
             result = db.execute("""
-                UPDATE campaigns SET name=%s, subject=%s, list_id=%s, template_id=%s, status=%s, scheduled_at=%s
+                UPDATE campaigns SET name=%s, subject=%s, list_id=%s, template_id=%s, status=%s, scheduled_at=%s, email_html=%s
                 WHERE id=%s AND status IN ('draft', 'scheduled')
                 """, (*values, record_id))
             if not result.rowcount:
                 raise ValueError("Only draft or scheduled campaigns can be edited.")
         else:
             db.execute("""
-                INSERT INTO campaigns(name, subject, list_id, template_id, status, scheduled_at)
-                VALUES (%s,%s,%s,%s,%s,%s)
+                INSERT INTO campaigns(name, subject, list_id, template_id, status, scheduled_at, email_html)
+                VALUES (%s,%s,%s,%s,%s,%s,%s)
                 """, values)
     elif action == "step":
-        values = int(required("day")), required("subject"), int(required("template_id"))
+        template_id = int(required("template_id"))
         sequence_id = int(required("sequence_id"))
+        attached = db.execute(
+            "SELECT template_id, email_html FROM sequence_steps WHERE id=%s AND sequence_id=%s", (record_id, sequence_id),
+        ).fetchone() if record_id else None
+        html = attached["email_html"] if attached and attached["template_id"] == template_id else None
+        if html is None:
+            html = template_html(db, template_id)
+        else:
+            lock_media_references(db, html)
+        values = int(required("day")), required("subject"), template_id, html
         if record_id:
             db.execute("""
-                UPDATE sequence_steps SET day=%s, subject=%s, template_id=%s WHERE id=%s AND sequence_id=%s
+                UPDATE sequence_steps SET day=%s, subject=%s, template_id=%s, email_html=%s WHERE id=%s AND sequence_id=%s
                 """, (*values, record_id, sequence_id))
         else:
             db.execute("""
-                INSERT INTO sequence_steps(day, subject, template_id, sequence_id) VALUES (%s,%s,%s,%s)
+                INSERT INTO sequence_steps(day, subject, template_id, email_html, sequence_id) VALUES (%s,%s,%s,%s,%s)
                 """, (*values, sequence_id))
     elif action == "remove-step":
         db.execute("DELETE FROM sequence_steps WHERE id=%s AND sequence_id=%s",

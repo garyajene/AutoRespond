@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% set labels = {'overview':'Overview', 'contacts':'Contacts', 'campaigns':'Campaigns', 'templates':'Templates', 'autoresponders':'Autoresponders'} %}
+{% set labels = {'overview':'Overview', 'contacts':'Contacts', 'campaigns':'Campaigns', 'templates':'Templates', 'autoresponders':'Autoresponders', 'media-library':'Media Library'} %}
 {% block title %}{{ labels[section] }} · AutoSponder{% endblock %}
 {% macro form_start(action) %}
 <form method="post" action="{{ url_for('manage', section=section, action=action, list_id=contact_list.id, page=page, q=query) if action == 'update' and contact_list else url_for('manage', section=section, action=action) }}"{% if action == 'import' %} id="csv-import-form" enctype="multipart/form-data"{% endif %}>
@@ -11,13 +11,18 @@
 {% for list in lists %}<option value="{{ list.id }}"{% if selected == list.id %} selected{% endif %}>{{ list.name }}</option>{% endfor %}
 </select></label>
 {% endmacro %}
-{% macro template_select(selected=none) %}
+{% macro template_select(selected=none, attached_id=none) %}
 <div class="template-select">
 <label>Template<select name="template_id" required>
 {% if not templates %}<option value="">Create a template first</option>{% endif %}
 {% for template in templates %}<option value="{{ template.id }}"{% if selected == template.id %} selected{% endif %}>{{ template.name }}</option>{% endfor %}
 </select></label>
-<button type="button" class="quiet" data-browse-templates>Browse template gallery</button>
+<div class="fields">
+  <button type="button" class="quiet" data-browse-templates>Browse template gallery</button>
+  {% if attached_id %}
+  <button type="button" class="quiet" data-browse-templates data-gallery="{{ url_for('dashboard', section='templates', picker=1, campaign_email=attached_id if section == 'campaigns' else none, step_email=attached_id if section == 'autoresponders' else none) }}">Edit saved email</button>
+  {% endif %}
+</div>
 </div>
 {% endmacro %}
 {% macro step_form(sequence, step=none) %}
@@ -27,7 +32,7 @@
 <div class="fields">
 <label>Day<input type="number" min="1" name="day" value="{{ step.day if step else '' }}" required></label>
 <label>Subject<input name="subject" maxlength="200" value="{{ step.subject if step else '' }}" required></label>
-{{ template_select(step.template_id if step else none) }}
+{{ template_select(step.template_id if step else none, step.id if step else none) }}
 </div>
 <button>{{ 'Save step' if step else 'Add step' }}</button>
 </form>
@@ -153,7 +158,7 @@
     {{ form_start('save') }}
     {% if forms %}<input type="hidden" name="id" value="{{ forms.id }}">{% endif %}
     <div class="fields"><label>Campaign name<input name="name" value="{{ forms.name if forms else '' }}" required></label><label>Subject<input name="subject" value="{{ forms.subject if forms else '' }}" required></label></div>
-    <div class="fields">{{ list_select(forms.list_id if forms else none) }}{{ template_select(forms.template_id if forms else none) }}</div>
+    <div class="fields">{{ list_select(forms.list_id if forms else none) }}{{ template_select(forms.template_id if forms else none, forms.id if forms else none) }}</div>
     <label>Schedule (UTC, optional)<input name="schedule" type="datetime-local" value="{{ forms.scheduled_at.strftime('%Y-%m-%dT%H:%M') if forms and forms.scheduled_at else '' }}"></label>
     <p class="muted">Leave the date blank to save a draft. Scheduled newsletters require a separate send run.</p>
     <button>Save newsletter</button></form>
@@ -166,6 +171,8 @@
   </section>
   {% elif section == 'templates' %}
     {% include 'template_gallery.html' %}
+  {% elif section == 'media-library' %}
+    {% include 'media_library.html' %}
   {% else %}
   <section class="card" id="edit">
     <h2>{{ 'Edit sequence' if forms else 'Create sequence' }}</h2>
