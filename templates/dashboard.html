@@ -162,20 +162,7 @@
     </tbody></table></div>{% else %}<p class="muted">No newsletters yet.</p>{% endif %}
   </section>
   {% elif section == 'templates' %}
-  <section class="card" id="edit">
-    <h2>{{ 'Edit template' if forms else 'Create template' }}</h2>
-    {{ form_start('save') }}
-    {% if forms %}<input type="hidden" name="id" value="{{ forms.id }}">{% endif %}
-    <label>Template name<input name="name" value="{{ forms.name if forms else '' }}" required></label>
-    <label>Email HTML<textarea name="html" rows="10" required>{{ forms.html if forms else '' }}</textarea></label>
-    <p class="muted">Use <code>{% raw %}{{unsubscribe_url}}{% endraw %}</code> in your own unsubscribe link, or AutoSponder will add one.</p>
-    <button>Save template</button></form>
-  </section>
-  <section class="card">
-    <h2>Saved templates</h2>
-    {% if rows %}<ul class="records">{% for row in rows %}<li><span>{{ row.name }}</span><a href="{{ url_for('dashboard', section=section, edit=row.id) }}#edit">Edit<span class="sr-only"> {{ row.name }}</span></a></li>{% endfor %}</ul>
-    {% else %}<p class="muted">No templates yet.</p>{% endif %}
-  </section>
+    {% include 'template_gallery.html' %}
   {% else %}
   <section class="card" id="edit">
     <h2>{{ 'Edit sequence' if forms else 'Create sequence' }}</h2>

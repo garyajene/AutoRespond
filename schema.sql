@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS templates (
     name text NOT NULL,
     html text NOT NULL
 );
+ALTER TABLE templates ADD COLUMN IF NOT EXISTS category text;
 CREATE TABLE IF NOT EXISTS template_seed_batches (
     name text PRIMARY KEY
 );
