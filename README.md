@@ -21,3 +21,11 @@ Starting or deploying the dashboard never sends email. The existing `AWS_ACCESS_
 The default unsubscribe origin is the existing Railway URL. Override it with `APP_BASE_URL` if the public HTTPS domain changes. Every message contains an unsubscribe link and supports one-click unsubscribe. Templates may place the link using the `{{unsubscribe_url}}` placeholder.
 
 For SES delivery, bounce and complaint events, optionally set `SES_CONFIGURATION_SET` to an existing configuration set with event publishing enabled. Process a trusted SES event JSON file, or its SNS notification envelope, with `python -m flask --app app apply-ses-event event.json`. Phase 1 uses operator-driven event ingestion. Permanent bounces and complaints suppress further email for the contact.
+
+## Starter email templates
+
+AutoSponder installs three editable templates on its first startup with this update: **Starter: Newsletter**, **Starter: Product Announcement**, and **Starter: Promotional Email**. Later startups preserve edits and renamed templates.
+
+To keep a separate version for T-Shirt Help Desk, Pixelnoise, or another project, open a starter and copy its HTML, then create a template with a project-specific name. Replace the example copy, `example.com` links, and mailing address. Keep `{{unsubscribe_url}}` so AutoSponder inserts the recipient’s unsubscribe link.
+
+The starters adapt [AI Newsletter](https://github.com/nirajrajgor/email-templates/blob/cf5c6e3/templates/ai-newsletter.html), [Product Announcements](https://github.com/nirajrajgor/email-templates/blob/cf5c6e3/templates/product-announcements.html), and [Promotional Offer](https://github.com/nirajrajgor/email-templates/blob/cf5c6e3/templates/promotional-offer.html) from Niraj Rajgor’s email-templates project. The [MIT license](starter_templates/LICENSE) is bundled with the sources and included in each installed template’s HTML.
