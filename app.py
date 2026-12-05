@@ -218,11 +218,11 @@ def manage(section, action):
             else:
                 message = save_content(db, section, action)
     except (ValueError, UnicodeError, csv.Error) as error:
-        flash(str(error))
+        flash(str(error), "import" if section == "contacts" and action == "import" else "message")
     except Error:
-        flash("The change could not be saved. Check the selections and try again.")
+        flash("The change could not be saved. Check the selections and try again.", "import" if section == "contacts" and action == "import" else "message")
     else:
-        flash(message)
+        flash(message, "import" if section == "contacts" and action == "import" else "message")
     return redirect(url_for("dashboard", section=section))
 
 
@@ -285,7 +285,7 @@ def manage_contacts(db, action):
                     optin = record["optin"].strip().lower()
                     if optin in {"", "0", "false", "no", "n", "off", "unsubscribed", "opted out"}:
                         status = "unsubscribed"
-                    elif optin not in {"1", "true", "yes", "y", "on", "subscribed", "opted in"}:
+                    elif optin not in {"1", "true", "yes", "y", "on", "subscribed", "opted in", "single", "double"}:
                         raise ValueError("Use yes/no, true/false, or 1/0 for optin.")
                 yield contact_values(record["email"], first, last, status)
             except ValueError as error:
