@@ -224,7 +224,7 @@ def import_too_large(error):
 @admin
 def manage(section, action):
     actions = {
-        "contacts": {"add", "import", "update"},
+        "contacts": {"add", "import", "update", "create-list"},
         "campaigns": {"save"},
         "templates": {"save"},
         "autoresponders": {"save", "step", "remove-step"},
@@ -264,6 +264,21 @@ def manage(section, action):
 
 
 def manage_contacts(db, action):
+    if action == "create-list":
+        name = request.form.get("name", "").strip()
+        if not name or len(name) > 200:
+            raise ValueError("Enter a list name of 1 to 200 characters.")
+        # Serialize standalone requests for the same name, regardless of capitalization.
+        db.execute("SELECT pg_advisory_xact_lock(681270237, hashtext(lower(%s)))", (name,))
+        created = db.execute("""
+            INSERT INTO email_lists(name)
+            SELECT %s WHERE NOT EXISTS (SELECT 1 FROM email_lists WHERE lower(name) = lower(%s))
+            ON CONFLICT(name) DO NOTHING
+            RETURNING id
+            """, (name, name)).fetchone()
+        if created is None:
+            raise ValueError("An email list with that name already exists.")
+        return f'Email list "{name}" created.'
     if action == "update":
         contact_id = int(required("id"))
         db.execute("SELECT id FROM contacts WHERE id = %s FOR UPDATE", (contact_id,))
