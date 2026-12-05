@@ -12,7 +12,7 @@ The app binds to Railway's `PORT` and initializes the PostgreSQL tables on start
 
 From the repository root, install Python 3.12 dependencies using `python -m pip install -r requirements.txt`. Point `DATABASE_URL` at a disposable PostgreSQL 13+ database. Set a development-only `ADMIN_PASSWORD`, `LOCAL_HTTP=1` for loopback HTTP, and `PORT=3000`, then run `sh start.sh`. Visit the root route to sign in. To initialize only, run `python -m flask --app app init-db`.
 
-CSV files can contain `email` and optional `first_name`, `last_name`, and `status` columns. Supported statuses are `subscribed` and `unsubscribed`. Imports normalize email addresses, retain existing contact details, honor unsubscribed rows and can add contacts to a list. A malformed row rolls back the import. Opt-outs apply across lists. Use campaign schedule times in UTC. Sequence Day 1 is due at enrollment, which is the later of list join and sequence activation.
+CSV files can contain `email` and optional `first_name`, `last_name`, and `status` columns. Supported statuses are `subscribed` and `unsubscribed`. Course exports can use `name,email,optin`. The import splits full names at the first space and accepts yes/no, true/false, and 1/0 opt-in values. A blank opt-in is treated as unsubscribed. Choose an existing list or name a new one in the import form. Imports normalize email addresses, retain existing contact details, and preserve unsubscribes. A malformed row rolls back the import. Opt-outs apply across lists. Use campaign schedule times in UTC. Sequence Day 1 is due at enrollment, which is the later of list join and sequence activation.
 
 ## Email operations
 

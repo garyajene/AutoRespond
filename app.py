@@ -195,7 +195,7 @@ def import_contacts(db, rows, list_id):
     if list_id:
         db.execute("""
             INSERT INTO memberships(contact_id, list_id)
-            SELECT DISTINCT c.id, %s FROM incoming_contacts i JOIN contacts c USING (email)
+            SELECT DISTINCT c.id, %s::bigint FROM incoming_contacts i JOIN contacts c USING (email)
             ON CONFLICT DO NOTHING
             """, (list_id,))
 
@@ -204,7 +204,7 @@ def import_contacts(db, rows, list_id):
 @admin
 def manage(section, action):
     actions = {
-        "contacts": {"add", "import", "update", "list"},
+        "contacts": {"add", "import", "update"},
         "campaigns": {"save"},
         "templates": {"save"},
         "autoresponders": {"save", "step", "remove-step"},
@@ -227,9 +227,6 @@ def manage(section, action):
 
 
 def manage_contacts(db, action):
-    if action == "list":
-        db.execute("INSERT INTO email_lists(name) VALUES (%s) ON CONFLICT DO NOTHING", (required("name"),))
-        return "List saved."
     if action == "update":
         contact_id = int(required("id"))
         db.execute("SELECT id FROM contacts WHERE id = %s FOR UPDATE", (contact_id,))
@@ -266,6 +263,12 @@ def manage_contacts(db, action):
     if "email" not in headers or len(headers) != len(set(headers)):
         raise ValueError("The CSV needs a unique email column.")
     reader.fieldnames = headers
+    if list_id == "new":
+        list_name = required("new_list_name")
+        db.execute("INSERT INTO email_lists(name) VALUES (%s) ON CONFLICT DO NOTHING", (list_name,))
+        list_id = db.execute("SELECT id FROM email_lists WHERE name=%s", (list_name,)).fetchone()["id"]
+    elif not list_id or not list_id.isdecimal():
+        raise ValueError("Choose an existing email list or create a new one.")
     count = 0
 
     def rows():
@@ -274,8 +277,17 @@ def manage_contacts(db, action):
             try:
                 if None in record or None in record.values():
                     raise ValueError("Column count does not match the header.")
-                yield contact_values(record["email"], record.get("first_name", ""), record.get("last_name", ""),
-                                     record.get("status", "").strip().lower() or "subscribed")
+                name = record.get("name", "").split(maxsplit=1)
+                first = record.get("first_name", "").strip() or (name[0] if name else "")
+                last = record.get("last_name", "").strip() or (name[1] if len(name) > 1 else "")
+                status = record.get("status", "").strip().lower() or "subscribed"
+                if "optin" in record:
+                    optin = record["optin"].strip().lower()
+                    if optin in {"", "0", "false", "no", "n", "off", "unsubscribed", "opted out"}:
+                        status = "unsubscribed"
+                    elif optin not in {"1", "true", "yes", "y", "on", "subscribed", "opted in"}:
+                        raise ValueError("Use yes/no, true/false, or 1/0 for optin.")
+                yield contact_values(record["email"], first, last, status)
             except ValueError as error:
                 raise ValueError(f"CSV line {reader.line_num}: {error}") from error
             count += 1
@@ -285,6 +297,8 @@ def manage_contacts(db, action):
         ON COMMIT DROP
         """)
     import_contacts(db, rows(), list_id)
+    if not count:
+        raise ValueError("The CSV has no contacts to import.")
     return f"Processed {count:,} CSV rows. Duplicate contacts were merged by email."
 
 

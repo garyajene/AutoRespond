@@ -69,18 +69,23 @@
     </section>
     <section class="card">
       <h2>Import CSV</h2>
-      <p class="muted">Use <code>email</code> and optionally <code>first_name</code>, <code>last_name</code> and <code>status</code>. Unsubscribed contacts stay unsubscribed.</p>
+      <p class="muted">Use <code>name,email,optin</code> or <code>email,first_name,last_name,status</code>. Unsubscribed contacts stay unsubscribed.</p>
       {{ form_start('import') }}
       <label>CSV file<input type="file" name="csv" accept=".csv,text/csv" required></label>
-      {{ list_select(optional=true) }}
+      <div class="import-list">
+        <label>Email list<select name="list_id" required>
+          <option value="">Choose an email list</option>
+          {% for list in lists %}<option value="{{ list.id }}">{{ list.name }}</option>{% endfor %}
+          <option value="new">Create a new list</option>
+        </select></label>
+        <label class="new-list-name">New list name<input name="new_list_name" maxlength="200"></label>
+      </div>
       <button>Import contacts</button></form>
     </section>
   </div>
   <section class="card">
     <h2>Email lists</h2>
     <div class="pills">{% for list in lists %}<span class="pill">{{ list.name }}</span>{% endfor %}</div>
-    {{ form_start('list') }}
-    <div class="fields"><label>New list name<input name="name" maxlength="200" required></label><button>Add list</button></div></form>
   </section>
   <section class="card">
     <h2>Contact directory</h2>
