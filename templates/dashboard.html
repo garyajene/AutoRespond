@@ -66,6 +66,13 @@
       <div class="fields"><label>First name<input name="first_name"></label><label>Last name<input name="last_name"></label></div>
       {{ list_select(optional=true) }}
       <button>Add contact</button></form>
+      <details>
+        <summary>Create New List</summary>
+        {{ form_start('create-list') }}
+        <label>List name<input name="name" maxlength="200" required></label>
+        <button type="submit">Create list</button>
+        </form>
+      </details>
     </section>
     <section class="card" id="import-csv">
       <h2>Import CSV</h2>
