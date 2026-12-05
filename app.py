@@ -13,7 +13,7 @@ from flask import (
     Flask, abort, flash, redirect, render_template, request, session, url_for,
 )
 from werkzeug.middleware.proxy_fix import ProxyFix
-from psycopg import Error
+from psycopg import Error, OperationalError
 
 from db import connect, initialize, unsubscribe
 
@@ -42,6 +42,8 @@ def security_headers(response):
     response.headers["Content-Security-Policy"] = (
         "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     )
+    if request.endpoint == "dashboard" and (request.view_args or {}).get("section") == "contacts":
+        response.headers["Content-Security-Policy"] += "; script-src 'self'"
     return response
 
 
@@ -176,12 +178,15 @@ def import_contacts(db, rows, list_id):
     with db.cursor().copy("COPY incoming_contacts FROM STDIN") as stream:
         for row in rows:
             stream.write_row(row)
-    db.execute("""
+    total = db.execute("SELECT count(DISTINCT email) AS total FROM incoming_contacts").fetchone()["total"]
+    if not total:
+        raise ValueError("The CSV has no contacts to import.")
+    created = db.execute("""
         INSERT INTO contacts(email, first_name, last_name)
         SELECT DISTINCT ON (email) email, first_name, last_name
         FROM incoming_contacts ORDER BY email, status DESC, first_name, last_name
         ON CONFLICT(email) DO NOTHING
-        """)
+        """).rowcount
     db.execute("""
         WITH suppressed AS (
             UPDATE contacts c SET status = 'unsubscribed', unsubscribed_at = now()
@@ -192,12 +197,20 @@ def import_contacts(db, rows, list_id):
         INSERT INTO email_history(contact_id, status, detail)
         SELECT id, 'unsubscribed', 'CSV import' FROM suppressed
         """)
-    if list_id:
-        db.execute("""
-            INSERT INTO memberships(contact_id, list_id)
-            SELECT DISTINCT c.id, %s::bigint FROM incoming_contacts i JOIN contacts c USING (email)
-            ON CONFLICT DO NOTHING
-            """, (list_id,))
+    added = db.execute("""
+        INSERT INTO memberships(contact_id, list_id)
+        SELECT DISTINCT c.id, %s::bigint FROM incoming_contacts i JOIN contacts c USING (email)
+        ON CONFLICT DO NOTHING
+        """, (list_id,)).rowcount
+    return total, created, added
+
+
+@app.errorhandler(413)
+def import_too_large(error):
+    if request.view_args == {"section": "contacts", "action": "import"}:
+        flash("The upload exceeds 16 MB. Split the CSV into smaller files and try again.", "import-error")
+        return redirect(url_for("dashboard", section="contacts", _anchor="import-csv"))
+    return error
 
 
 @app.post("/manage/<section>/<action>")
@@ -211,19 +224,31 @@ def manage(section, action):
     }
     if action not in actions.get(section, set()):
         abort(404)
+    importing = section == "contacts" and action == "import"
+    error_category = "import-error" if importing else "message"
+    save_error = "The change could not be saved. Check the selections and try again."
     try:
         with connect() as db:
             if section == "contacts":
                 message = manage_contacts(db, action)
             else:
                 message = save_content(db, section, action)
-    except (ValueError, UnicodeError, csv.Error) as error:
-        flash(str(error), "import" if section == "contacts" and action == "import" else "message")
+    except UnicodeError:
+        flash("Save the CSV as UTF-8 and try again." if importing else save_error, error_category)
+    except csv.Error as error:
+        flash(f"Invalid CSV format: {error}.", error_category)
+    except ValueError as error:
+        flash(str(error), error_category)
+    except OperationalError:
+        if importing:
+            return render_template("import_unavailable.html"), 503
+        flash(save_error, error_category)
     except Error:
-        flash("The change could not be saved. Check the selections and try again.", "import" if section == "contacts" and action == "import" else "message")
+        flash("PostgreSQL rejected the import. No contacts or lists were saved." if importing else save_error,
+              error_category)
     else:
-        flash(message, "import" if section == "contacts" and action == "import" else "message")
-    return redirect(url_for("dashboard", section=section))
+        flash(message, "import-success" if importing else "message")
+    return redirect(url_for("dashboard", section=section, _anchor="import-csv" if importing else None))
 
 
 def manage_contacts(db, action):
@@ -269,14 +294,19 @@ def manage_contacts(db, action):
         list_id = db.execute("SELECT id FROM email_lists WHERE name=%s", (list_name,)).fetchone()["id"]
     elif not list_id or not list_id.isdecimal():
         raise ValueError("Choose an existing email list or create a new one.")
-    count = 0
+    else:
+        email_list = db.execute("SELECT name FROM email_lists WHERE id=%s", (list_id,)).fetchone()
+        if email_list is None:
+            raise ValueError("That email list no longer exists. Choose another list.")
+        list_name = email_list["name"]
 
     def rows():
-        nonlocal count
         for record in reader:
             try:
                 if None in record or None in record.values():
                     raise ValueError("Column count does not match the header.")
+                if any("\x00" in value for value in record.values()):
+                    raise ValueError("Remove the embedded null character.")
                 name = record.get("name", "").split(maxsplit=1)
                 first = record.get("first_name", "").strip() or (name[0] if name else "")
                 last = record.get("last_name", "").strip() or (name[1] if len(name) > 1 else "")
@@ -286,20 +316,18 @@ def manage_contacts(db, action):
                     if optin in {"", "0", "false", "no", "n", "off", "unsubscribed", "opted out"}:
                         status = "unsubscribed"
                     elif optin not in {"1", "true", "yes", "y", "on", "subscribed", "opted in", "single", "double"}:
-                        raise ValueError("Use yes/no, true/false, or 1/0 for optin.")
+                        raise ValueError("Use single/double, yes/no, true/false, or 1/0 for optin.")
                 yield contact_values(record["email"], first, last, status)
             except ValueError as error:
                 raise ValueError(f"CSV line {reader.line_num}: {error}") from error
-            count += 1
 
     db.execute("""
         CREATE TEMP TABLE incoming_contacts(email text, first_name text, last_name text, status text)
         ON COMMIT DROP
         """)
-    import_contacts(db, rows(), list_id)
-    if not count:
-        raise ValueError("The CSV has no contacts to import.")
-    return f"Processed {count:,} CSV rows. Duplicate contacts were merged by email."
+    total, created, added = import_contacts(db, rows(), list_id)
+    noun = "contact" if total == 1 else "contacts"
+    return f"Imported {total:,} unique {noun} into {list_name}. New contacts: {created:,}. Added to list: {added:,}."
 
 
 def save_content(db, section, action):

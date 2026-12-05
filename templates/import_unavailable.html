@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="gate">
+  <h1>CSV import interrupted</h1>
+  <p role="alert">The database connection was interrupted before the import could be confirmed. Try the same file and list again when the database is available.</p>
+  <a href="{{ url_for('dashboard', section='contacts', _anchor='import-csv') }}">Back to Import CSV</a>
+</main>
+{% endblock %}

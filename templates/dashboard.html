@@ -2,7 +2,7 @@
 {% set labels = {'overview':'Overview', 'contacts':'Contacts', 'campaigns':'Campaigns', 'templates':'Templates', 'autoresponders':'Autoresponders'} %}
 {% block title %}{{ labels[section] }} · AutoSponder{% endblock %}
 {% macro form_start(action) %}
-<form method="post" action="{{ url_for('manage', section=section, action=action) }}"{% if action == 'import' %} enctype="multipart/form-data"{% endif %}>
+<form method="post" action="{{ url_for('manage', section=section, action=action) }}"{% if action == 'import' %} id="csv-import-form" enctype="multipart/form-data"{% endif %}>
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 {% endmacro %}
 {% macro list_select(selected=none, optional=false) %}
@@ -43,7 +43,7 @@
 </aside>
 <main class="workspace">
   <header><h1>{{ labels[section] }}</h1></header>
-  {% for message in get_flashed_messages() %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
+  {% for message in get_flashed_messages(category_filter=["message"]) %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
   {% if section == 'overview' %}
   <div class="stats">
     {% for key, label, target in [('contacts','Total contacts','contacts'),('lists','Email lists','contacts'),('campaigns','Campaigns','campaigns'),('sequences','Active sequences','autoresponders')] %}
@@ -67,8 +67,11 @@
       {{ list_select(optional=true) }}
       <button>Add contact</button></form>
     </section>
-    <section class="card">
+    <section class="card" id="import-csv">
       <h2>Import CSV</h2>
+      {% for category, message in get_flashed_messages(with_categories=true, category_filter=["import-success", "import-error"]) %}
+      <p class="notice" role="{{ 'alert' if category == 'import-error' else 'status' }}">{{ message }}</p>
+      {% endfor %}
       <p class="muted">Use <code>name,email,optin</code> or <code>email,first_name,last_name,status</code>. Unsubscribed contacts stay unsubscribed.</p>
       {{ form_start('import') }}
       <label>CSV file<input type="file" name="csv" accept=".csv,text/csv" required></label>
@@ -80,7 +83,10 @@
         </select></label>
         <label class="new-list-name">New list name<input name="new_list_name" maxlength="200"></label>
       </div>
-      <button>Import contacts</button></form>
+      <button type="submit">Import contacts</button>
+      <span class="sr-only" role="status"></span>
+      </form>
+      <script src="{{ url_for('static', filename='csv-import.js') }}" defer></script>
     </section>
   </div>
   <section class="card">
