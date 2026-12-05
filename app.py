@@ -122,10 +122,12 @@ def dashboard(section="overview"):
     except ValueError:
         abort(400)
     query = request.args.get("q", "").strip()
+    list_id = request.args.get("list_id", type=int) if section == "contacts" else None
     with connect() as db:
         lists = db.execute("SELECT * FROM email_lists ORDER BY name").fetchall()
         templates = db.execute("SELECT * FROM templates ORDER BY name, id").fetchall()
         stats = rows = steps = history = forms = None
+        contact_list = next((item for item in lists if item["id"] == list_id), None)
         more = False
         if section == "overview":
             stats = db.execute("""
@@ -139,13 +141,18 @@ def dashboard(section="overview"):
                 JOIN contacts c ON c.id = h.contact_id ORDER BY h.id DESC LIMIT 15
                 """).fetchall()
         elif section == "contacts":
-            rows = db.execute("""
-                SELECT c.*, ARRAY(SELECT m.list_id FROM memberships m WHERE m.contact_id = c.id) AS list_ids
-                FROM contacts c WHERE strpos(email, lower(%s)) > 0
-                ORDER BY id DESC LIMIT 51 OFFSET %s
-                """, (query, (page - 1) * 50)).fetchall()
-            more = len(rows) > 50
-            rows = rows[:50]
+            if contact_list:
+                list_total = db.execute(
+                    "SELECT count(*) AS total FROM memberships WHERE list_id = %s", (list_id,),
+                ).fetchone()["total"]
+                rows = db.execute("""
+                    SELECT c.*, ARRAY(SELECT m.list_id FROM memberships m WHERE m.contact_id = c.id) AS list_ids
+                    FROM memberships member JOIN contacts c ON c.id = member.contact_id
+                    WHERE member.list_id = %s AND strpos(c.email, lower(%s)) > 0
+                    ORDER BY member.contact_id DESC LIMIT 51 OFFSET %s
+                    """, (list_id, query, (page - 1) * 50)).fetchall()
+                more = len(rows) > 50
+                rows = rows[:50]
         elif section == "campaigns":
             rows = db.execute("SELECT * FROM campaigns ORDER BY id DESC").fetchall()
         elif section == "autoresponders":
@@ -248,6 +255,11 @@ def manage(section, action):
               error_category)
     else:
         flash(message, "import-success" if importing else "message")
+    if section == "contacts" and action == "update" and request.args.get("list_id", type=int) is not None:
+        return redirect(url_for(
+            "dashboard", section=section, list_id=request.args.get("list_id", type=int),
+            page=request.args.get("page", type=int), q=request.args.get("q"), _anchor="contact-directory",
+        ))
     return redirect(url_for("dashboard", section=section, _anchor="import-csv" if importing else None))
 
 

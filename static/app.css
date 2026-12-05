@@ -50,6 +50,7 @@ button.quiet { color: var(--accent); background: transparent; }
 .notice { padding: .75rem 1rem; background: #e4f5ef; border: 1px solid #9bd7c2; border-radius: .45rem; }
 .pills, .pager { display: flex; flex-wrap: wrap; gap: .65rem; margin: .65rem 0; }
 .pill { display: inline-block; background: #edf3f8; border-radius: .35rem; padding: .22rem .5rem; font-size: .84rem; }
+.list-link:hover, .list-link[aria-current="page"] { background: #d9edf3; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; margin-top: .5rem; border-collapse: collapse; text-align: left; font-size: .9rem; }
 td, th { border-bottom: 1px solid var(--line); padding: .7rem .45rem; }
