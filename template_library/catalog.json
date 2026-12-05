@@ -1,0 +1,302 @@
+{
+  "abandoned-cart": {
+    "name": "Abandoned Cart",
+    "category": "Ecommerce",
+    "thumbnail": "abandoned-cart-preview.png",
+    "description": "Remind shoppers of the items left in their cart, with product details and a link back to checkout."
+  },
+  "account-billing-update": {
+    "name": "Account & Billing Update",
+    "category": "Account",
+    "thumbnail": "account-billing-update-preview.png",
+    "description": "Cover plan changes, billing updates, renewal reminders, and payment notices in one layout."
+  },
+  "account-verification": {
+    "name": "Account Verification",
+    "category": "Authentication",
+    "thumbnail": "account-verification-preview.png",
+    "description": "Ask a new user to verify their email with a one-time link that expires in 24 hours."
+  },
+  "ai-newsletter": {
+    "name": "AI Newsletter",
+    "category": "Newsletter",
+    "thumbnail": "ai-newsletter-preview.jpg",
+    "description": "Send a daily or weekly digest of articles, each with a summary and a read more link."
+  },
+  "appointment-reminder": {
+    "name": "Appointment Reminder",
+    "category": "Transactional",
+    "thumbnail": "appointment-reminder-preview.webp",
+    "description": "Remind a client the day before, with the time, address, and free-change deadline."
+  },
+  "back-in-stock": {
+    "name": "Back in Stock",
+    "category": "Ecommerce",
+    "thumbnail": "back-in-stock-preview.webp",
+    "description": "Tell waitlisted customers an item has returned, with the variant, stock count, and a buy button."
+  },
+  "better-auth-change-email": {
+    "name": "Better Auth Change Email HTML Template",
+    "category": "Authentication",
+    "thumbnail": "better-auth-change-email-preview.png",
+    "description": "Ask users to approve their new email address before Better Auth updates it."
+  },
+  "better-auth-delete-account": {
+    "name": "Better Auth Delete Account",
+    "category": "Authentication",
+    "thumbnail": "better-auth-delete-account-preview.png",
+    "description": "Confirm a permanent account deletion request before it goes through."
+  },
+  "better-auth-email-otp": {
+    "name": "Better Auth Email OTP HTML Template",
+    "category": "Authentication",
+    "thumbnail": "better-auth-email-otp-preview.png",
+    "description": "Let users sign in with a secure one-time code delivered to their inbox."
+  },
+  "better-auth-invite-member": {
+    "name": "Better Auth Organization Invite",
+    "category": "Authentication",
+    "thumbnail": "better-auth-invite-member-preview.png",
+    "description": "Invite people to join an organization with inviter and team context built in."
+  },
+  "better-auth-magic-link": {
+    "name": "Better Auth Magic Link",
+    "category": "Authentication",
+    "thumbnail": "better-auth-magic-link-preview.png",
+    "description": "Give users a quick, password-free way to sign in with a secure one-time link."
+  },
+  "better-auth-reset-password": {
+    "name": "Better Auth Reset Password",
+    "category": "Authentication",
+    "thumbnail": "better-auth-reset-password-preview.png",
+    "description": "Help users securely choose a new password after requesting account recovery."
+  },
+  "better-auth-verify-email": {
+    "name": "Better Auth Verify Email HTML Template",
+    "category": "Authentication",
+    "thumbnail": "better-auth-verify-email-preview.png",
+    "description": "Ask new users to confirm their email address with a secure, single-use verification link."
+  },
+  "birthday": {
+    "name": "Birthday",
+    "category": "Marketing",
+    "thumbnail": "birthday-preview.webp",
+    "description": "Send a birthday greeting with a 20% off gift code, its expiry date, and four discounted product picks."
+  },
+  "browse-abandonment": {
+    "name": "Browse Abandonment",
+    "category": "Ecommerce",
+    "thumbnail": "browse-abandonment-preview.webp",
+    "description": "Bring shoppers back to a product they viewed, with its rating and the other items they opened."
+  },
+  "ecommerce-order": {
+    "name": "Ecommerce Order",
+    "category": "Ecommerce",
+    "thumbnail": "ecommerce-order-emailer.jpg",
+    "description": "Confirm an order with a confirmed, shipped, delivered status tracker and the full order details."
+  },
+  "gift-card": {
+    "name": "Gift Card",
+    "category": "Ecommerce",
+    "thumbnail": "gift-card-preview.webp",
+    "description": "Deliver a digital gift card with the amount, code, and sender's message, plus gift ideas under the balance."
+  },
+  "gift-decor": {
+    "name": "Gift Decor",
+    "category": "Marketing",
+    "thumbnail": "gift-decor-preview.jpg",
+    "description": "Promote gift and decor products with a discount code and featured items."
+  },
+  "login-alert": {
+    "name": "Login Alert",
+    "category": "Account",
+    "thumbnail": "login-alert-preview.webp",
+    "description": "Alert a user when a new device signs in, with the device, location, and time."
+  },
+  "music-event-promotion": {
+    "name": "Music Event Promotion",
+    "category": "Marketing",
+    "thumbnail": "music-event-promotion-preview.png",
+    "description": "Sell tickets to a live event, with the date, venue, directions, and VIP options."
+  },
+  "order-adjustment": {
+    "name": "Order Adjustment",
+    "category": "Ecommerce",
+    "thumbnail": "order-adjustment-preview.webp",
+    "description": "Show which items are still on the way and which sold out, with a revised total and refund summary."
+  },
+  "order-cancelled": {
+    "name": "Order Cancelled",
+    "category": "Ecommerce",
+    "thumbnail": "order-cancelled-preview.webp",
+    "description": "Confirm a cancellation with a refund tracker, the cancelled items, and the refund total."
+  },
+  "order-delivered": {
+    "name": "Order Delivered",
+    "category": "Transactional",
+    "thumbnail": "order-delivered-preview.webp",
+    "description": "Confirm a delivery with the drop-off time, the recipient, and a rate link for each item."
+  },
+  "password-reset": {
+    "name": "Password Reset",
+    "category": "Authentication",
+    "thumbnail": "password-reset-preview.png",
+    "description": "Let a user set a new password, with a clear button, a fallback link, and a security note."
+  },
+  "payment-failed": {
+    "name": "Payment Failed",
+    "category": "Transactional",
+    "thumbnail": "payment-failed-preview.webp",
+    "description": "Tell a customer a subscription payment failed, with the amount, card, retry dates, and common fixes."
+  },
+  "policy-update": {
+    "name": "Policy Update",
+    "category": "Account",
+    "thumbnail": "policy-update-preview.webp",
+    "description": "Announce a terms or privacy policy change, with the effective date and what is changing."
+  },
+  "product-announcements": {
+    "name": "Product Announcements",
+    "category": "Product Announcements",
+    "thumbnail": "product-announcements-preview.png",
+    "description": "Share a monthly roundup of new features, platform improvements, and company news."
+  },
+  "product-confirmation": {
+    "name": "Product Confirmation",
+    "category": "Ecommerce",
+    "thumbnail": "product-confirm-preview.png",
+    "description": "Confirm an order with the order number, an itemized summary, tax, and total."
+  },
+  "product-promotion": {
+    "name": "Product Promotion",
+    "category": "Product Announcements",
+    "thumbnail": "product-promotion-preview.png",
+    "description": "Launch a collection with pricing, benefits, imagery, and clear calls to action."
+  },
+  "product-review": {
+    "name": "Product Review",
+    "category": "Ecommerce",
+    "thumbnail": "product-review-preview.png",
+    "description": "Ask for a rating after delivery, with the purchased items and a discount for reviewing."
+  },
+  "promotional-offer": {
+    "name": "Promotional Offer",
+    "category": "Marketing",
+    "thumbnail": "promotional-offer-preview.png",
+    "description": "Announce a sale with a promo code and a grid of featured deals."
+  },
+  "purchase-confirmation": {
+    "name": "Purchase Confirmation",
+    "category": "Transactional",
+    "thumbnail": "purchase-confirm-preview.png",
+    "description": "Send a receipt for a subscription or digital purchase with the date and amount paid."
+  },
+  "reengagement": {
+    "name": "Re-engagement",
+    "category": "Marketing",
+    "thumbnail": "reengagement-preview.png",
+    "description": "Win back an inactive user with what is new since their last visit and a welcome-back discount code."
+  },
+  "referral": {
+    "name": "Referral",
+    "category": "Marketing",
+    "thumbnail": "referral-preview.webp",
+    "description": "Offer give $20, get $20, with a ready-made message customers forward by WhatsApp, SMS, or email."
+  },
+  "replenishment-reminder": {
+    "name": "Replenishment Reminder",
+    "category": "Ecommerce",
+    "thumbnail": "replenishment-reminder-preview.webp",
+    "description": "Remind customers to reorder before they run out, with a supply gauge for each item."
+  },
+  "shipping-confirmation": {
+    "name": "Shipping Confirmation",
+    "category": "Transactional",
+    "thumbnail": "shipping-confirmation-preview.png",
+    "description": "Tell customers their order has shipped, with tracking, a progress tracker, and the estimated delivery date."
+  },
+  "shopping-deals": {
+    "name": "Shopping Deals",
+    "category": "Marketing",
+    "thumbnail": "shopping-deals-preview.png",
+    "description": "Run a seasonal sale with a headline discount, special offers, and shop-by-label links."
+  },
+  "subscription-cancelled": {
+    "name": "Subscription Cancelled",
+    "category": "Account",
+    "thumbnail": "subscription-cancelled-preview.webp",
+    "description": "Confirm a cancelled subscription, with the access end date, a resume button, a Pro vs Free table, a data export link, and cancel reasons."
+  },
+  "supabase-change-email": {
+    "name": "Supabase Change Email Address",
+    "category": "Authentication",
+    "thumbnail": "supabase-change-email-preview.png",
+    "description": "Confirm a user's new email address before Supabase updates their account."
+  },
+  "supabase-confirm-signup": {
+    "name": "Supabase Confirm Signup",
+    "category": "Authentication",
+    "thumbnail": "supabase-confirm-signup-preview.png",
+    "description": "Ask new users to confirm their email address with a secure, single-use confirmation link."
+  },
+  "supabase-email-otp": {
+    "name": "Supabase Email OTP",
+    "category": "Authentication",
+    "thumbnail": "supabase-email-otp-preview.png",
+    "description": "Let users sign in with a secure one-time code delivered to their inbox."
+  },
+  "supabase-invite-user": {
+    "name": "Supabase Invite User",
+    "category": "Authentication",
+    "thumbnail": "supabase-invite-user-preview.png",
+    "description": "Send new users a polished invitation to create their account."
+  },
+  "supabase-magic-link": {
+    "name": "Supabase Magic Link",
+    "category": "Authentication",
+    "thumbnail": "supabase-magic-link-preview.png",
+    "description": "Give users a quick, password-free way to sign in with a secure one-time link."
+  },
+  "supabase-password-changed": {
+    "name": "Supabase Password Changed",
+    "category": "Authentication",
+    "thumbnail": "supabase-password-changed-preview.png",
+    "description": "Tell users their password changed and give them a fast way to reset it if it wasn't them."
+  },
+  "supabase-reauthentication": {
+    "name": "Supabase Reauthentication",
+    "category": "Authentication",
+    "thumbnail": "supabase-reauthentication-preview.png",
+    "description": "Send a one-time verification code before users complete a sensitive account action."
+  },
+  "supabase-reset-password": {
+    "name": "Supabase Reset Password",
+    "category": "Authentication",
+    "thumbnail": "supabase-reset-password-preview.png",
+    "description": "Help users securely choose a new password after requesting account recovery."
+  },
+  "trial-ending": {
+    "name": "Trial Ending",
+    "category": "Account",
+    "thumbnail": "trial-ending-preview.webp",
+    "description": "Warn a user before a trial converts to a paid plan, with days left, the plan price, and usage so far."
+  },
+  "usage-limit": {
+    "name": "Usage Limit",
+    "category": "Account",
+    "thumbnail": "usage-limit-preview.webp",
+    "description": "Warn a user near their quota, with what is left, the date requests stop, and how to add more."
+  },
+  "webinar-invitation": {
+    "name": "Webinar Invitation",
+    "category": "Marketing",
+    "thumbnail": "webinar-invitation-preview.webp",
+    "description": "Invite people to a live webinar, with a date tile, start time, three takeaways, and the speakers."
+  },
+  "welcome-onboarding": {
+    "name": "Welcome Onboarding",
+    "category": "Welcome",
+    "thumbnail": "welcome-onboarding-preview.png",
+    "description": "Welcome a new user with a ticket-style layout and a three-step setup checklist."
+  }
+}

@@ -22,6 +22,7 @@ function field(parent, title, value, onChange, type = "text") {
     control.addEventListener("input", () => onChange(control.value));
     label.append(control);
     parent.append(label);
+    return control;
 }
 
 function group(title) {
@@ -36,6 +37,19 @@ function serialize(email) {
         if (node.nodeType === Node.ELEMENT_NODE) return node.outerHTML;
         return new XMLSerializer().serializeToString(node);
     }).join("\n");
+}
+
+function outlookButton(link) {
+    for (let node = link?.previousSibling; node; node = node.previousSibling) {
+        if (node.nodeType === Node.TEXT_NODE && !node.textContent.trim()) continue;
+        if (node.nodeType !== Node.COMMENT_NODE) break;
+        if (/<v:roundrect\b/i.test(node.data)) return node;
+    }
+    return null;
+}
+
+function escapedText(value) {
+    return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
 function displayColors(email, changed) {
@@ -59,13 +73,31 @@ function displayColors(email, changed) {
         }
         if (node.matches("style")) addSource(node.textContent, (value) => { node.textContent = value; });
     }
+    const comments = email.createTreeWalker(email, NodeFilter.SHOW_COMMENT);
+    while (comments.nextNode()) {
+        const comment = comments.currentNode;
+        if (/<v:roundrect\b/i.test(comment.data)) {
+            for (const match of comment.data.matchAll(hexColor)) {
+                const key = colorKey(match[0]);
+                colors.set(key, key);
+            }
+        }
+    }
     if (!colors.size) return;
     const panel = group("Colors");
     for (const original of colors.keys()) {
         field(panel, original, original, (value) => {
+            const previous = colors.get(original);
             colors.set(original, value);
             for (const source of sources) {
                 source.apply(source.original.replace(hexColor, (hex) => colors.get(colorKey(hex))));
+            }
+            const outlook = email.createTreeWalker(email, NodeFilter.SHOW_COMMENT);
+            while (outlook.nextNode()) {
+                const comment = outlook.currentNode;
+                if (/<v:roundrect\b/i.test(comment.data)) {
+                    comment.data = comment.data.replace(hexColor, (hex) => colorKey(hex) === previous ? value : hex);
+                }
             }
             changed();
         }, "color");
@@ -107,6 +139,68 @@ function displayImages(email, changed) {
     panel.append(add);
 }
 
+function displayLinks(email, changed) {
+    const panel = group("Buttons and links");
+    const links = [...email.querySelectorAll("a[href]")]
+        .filter((link) => link.getAttribute("href") !== unsubscribeToken);
+
+    function linkField(link, index) {
+        return field(panel, link.textContent.trim() || `Link ${index}`, link.getAttribute("href"), (value) => {
+            const url = value.trim();
+            link.setAttribute("href", url);
+            const outlook = outlookButton(link);
+            if (outlook) {
+                outlook.data = outlook.data.replace(/(\bhref\s*=\s*)(["'])(.*?)\2/i, (_full, prefix) =>
+                    `${prefix}"${escapedText(url).replaceAll('"', "&quot;")}"`);
+            }
+            changed();
+        });
+    }
+    links.forEach((link, index) => linkField(link, index + 1));
+    const actions = element("div");
+    actions.className = "fields";
+    for (const style of ["link", "button"]) {
+        const add = element("button", `Add ${style}`);
+        add.type = "button";
+        add.className = "quiet";
+        add.addEventListener("click", () => {
+            const link = email.createElement("a");
+            link.setAttribute("href", "https://example.com");
+            link.textContent = style === "button" ? "Learn more" : "Read more";
+            if (style === "button") {
+                link.setAttribute("style", "display:inline-block;padding:12px 20px;background:#174c66;color:#ffffff;text-decoration:none;border-radius:4px;");
+            }
+            const row = email.createElement("p");
+            row.setAttribute("style", "margin:18px 0;text-align:center;");
+            row.append(link);
+            const footer = email.querySelector(`a[href="${unsubscribeToken}"]`);
+            const paragraph = footer?.closest("p");
+            if (paragraph) paragraph.before(row);
+            else if (footer) footer.before(row);
+            else email.body.append(row);
+            links.push(link);
+            const index = links.length;
+            actions.remove();
+            field(panel, `New ${style} ${index} text`, link.textContent, (value) => {
+                link.textContent = value;
+                changed();
+            });
+            const urlField = linkField(link, index);
+            if (style === "button") {
+                field(panel, `New button ${index} color`, "#174c66", (value) => {
+                    link.style.backgroundColor = value;
+                    changed();
+                }, "color");
+            }
+            panel.append(actions);
+            urlField.focus();
+            changed();
+        });
+        actions.append(add);
+    }
+    panel.append(actions);
+}
+
 function displayFields() {
     const email = new DOMParser().parseFromString(htmlField.value, "text/html");
     const changed = () => { htmlField.value = serialize(email); };
@@ -123,22 +217,21 @@ function displayFields() {
         const label = `Text ${++index}: ${value.length > 48 ? value.slice(0, 48) + "…" : value}`;
         const leading = node.textContent.match(/^\s*/)[0];
         const trailing = node.textContent.match(/\s*$/)[0];
+        const outlook = outlookButton(node.parentElement.closest("a"));
+        let current = value;
         field(copy, label, value, (replacement) => {
             node.textContent = leading + replacement + trailing;
+            if (outlook) {
+                outlook.data = outlook.data.replace(/(<center\b[^>]*>)([\s\S]*?)(<\/center>)/i,
+                    (full, opening, content, closing) => current && content.includes(escapedText(current))
+                        ? opening + content.replace(escapedText(current), () => escapedText(replacement)) + closing
+                        : full);
+                current = replacement;
+            }
             changed();
         }, "multiline");
     }
-    const links = [...email.querySelectorAll("a[href]")]
-        .filter((link) => link.getAttribute("href") !== unsubscribeToken);
-    if (links.length) {
-        const panel = group("Links");
-        links.forEach((link, position) => {
-            field(panel, link.textContent.trim() || `Link ${position + 1}`, link.getAttribute("href"), (value) => {
-                link.setAttribute("href", value.trim());
-                changed();
-            });
-        });
-    }
+    displayLinks(email, changed);
     displayImages(email, changed);
     displayColors(email, changed);
 }

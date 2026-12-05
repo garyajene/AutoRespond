@@ -16,6 +16,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from psycopg import Error, OperationalError
 
 from db import connect, initialize, unsubscribe
+from template_library import CATALOG
 
 app = Flask(__name__)
 password = os.getenv("ADMIN_PASSWORD", "")
@@ -32,7 +33,10 @@ if os.getenv("RAILWAY_ENVIRONMENT_ID"):
 
 EMAIL = re.compile(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+")
 VIEWS = ("overview", "contacts", "campaigns", "templates", "autoresponders")
-TEMPLATE_CATEGORIES = ("Newsletter", "Marketing", "Ecommerce", "Account", "Authentication", "Custom")
+TEMPLATE_CATEGORIES = (
+    "Newsletter", "Marketing", "Product Announcements", "Welcome", "Ecommerce",
+    "Transactional", "Account", "Authentication", "Custom",
+)
 STARTER_CATEGORIES = {
     "Starter: Newsletter": "Newsletter",
     "Starter: Product Announcement": "Marketing",
@@ -49,10 +53,17 @@ def security_headers(response):
         "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     )
     section = (request.view_args or {}).get("section")
-    if request.endpoint == "dashboard" and section in ("contacts", "templates"):
-        response.headers["Content-Security-Policy"] += "; script-src 'self'"
-    if request.endpoint == "dashboard" and section == "templates":
-        response.headers["Content-Security-Policy"] += "; frame-src 'self'"
+    if request.endpoint == "dashboard":
+        if section in ("contacts", "templates", "campaigns", "autoresponders"):
+            response.headers["Content-Security-Policy"] += "; script-src 'self'"
+        if section in ("templates", "campaigns", "autoresponders"):
+            response.headers["Content-Security-Policy"] += "; frame-src 'self'"
+        if section == "templates":
+            response.headers["Content-Security-Policy"] += "; img-src 'self'"
+            if request.args.get("picker") == "1":
+                response.headers["Content-Security-Policy"] = response.headers["Content-Security-Policy"].replace(
+                    "frame-ancestors 'none'", "frame-ancestors 'self'",
+                )
     if request.endpoint == "template_preview" and response.status_code == 200:
         response.headers["Content-Security-Policy"] = (
             "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; "
@@ -137,9 +148,12 @@ def dashboard(section="overview"):
         abort(400)
     query = request.args.get("q", "").strip()
     list_id = request.args.get("list_id", type=int) if section == "contacts" else None
+    picker = section == "templates" and request.args.get("picker") == "1"
     with connect() as db:
         lists = db.execute("SELECT * FROM email_lists ORDER BY name").fetchall()
-        templates = db.execute("SELECT * FROM templates ORDER BY name, id").fetchall()
+        templates = db.execute("""
+            SELECT id, name, category, library_key FROM templates ORDER BY name, id
+            """).fetchall()
         stats = rows = steps = history = forms = None
         contact_list = next((item for item in lists if item["id"] == list_id), None)
         more = False
@@ -174,24 +188,30 @@ def dashboard(section="overview"):
             steps = db.execute("SELECT * FROM sequence_steps ORDER BY day").fetchall()
         else:
             category = request.args.get("category", "")
-            preview_id = request.args.get("preview", type=int)
-            source_id = request.args.get("use", type=int)
+            by_id = {item["id"]: item for item in templates}
             for template in templates:
                 template["category"] = template["category"] or STARTER_CATEGORIES.get(template["name"], "Custom")
-            preview = next((item for item in templates if item["id"] == preview_id), None)
-            source = next((item for item in templates if item["id"] == source_id), None)
+                template["library"] = CATALOG.get(template["library_key"])
+            preview = by_id.get(request.args.get("preview", type=int))
+            source = by_id.get(request.args.get("use", type=int))
+            chosen = by_id.get(request.args.get("chosen", type=int)) if picker else None
+            forms = by_id.get(selected)
+            if forms and (forms["library_key"] or picker):
+                return redirect(url_for("dashboard", section="templates", use=forms["id"], picker=1 if picker else None))
+            if editor := source or forms:
+                editor["html"] = db.execute("SELECT html FROM templates WHERE id=%s", (editor["id"],)).fetchone()["html"]
             rows = [
                 item for item in templates
                 if (not category or item["category"] == category)
-                and query.casefold() in (item["name"] + " " + item["category"]).casefold()
+                and query.casefold() in (
+                    item["name"] + " " + item["category"] + " " + (item["library"] or {}).get("description", "")
+                ).casefold()
             ]
-            if selected is not None:
-                forms = next((item for item in templates if item["id"] == selected), None)
         if section != "templates" and selected is not None and rows is not None:
             forms = next((row for row in rows if row["id"] == selected), None)
     return render_template(
-        "dashboard.html", VIEWS=VIEWS, TEMPLATE_CATEGORIES=TEMPLATE_CATEGORIES,
-        STARTER_CATEGORIES=STARTER_CATEGORIES, **locals(),
+        "template_picker.html" if picker else "dashboard.html",
+        VIEWS=VIEWS, TEMPLATE_CATEGORIES=TEMPLATE_CATEGORIES, **locals(),
     )
 
 
@@ -279,6 +299,7 @@ def manage(section, action):
     if action not in actions.get(section, set()):
         abort(404)
     importing = section == "contacts" and action == "import"
+    picking = section == "templates" and request.args.get("picker") == "1"
     error_category = "import-error" if importing else "message"
     save_error = "The change could not be saved. Check the selections and try again."
     try:
@@ -301,7 +322,14 @@ def manage(section, action):
         flash("PostgreSQL rejected the import. No contacts or lists were saved." if importing else save_error,
               error_category)
     else:
-        flash(message, "import-success" if importing else "message")
+        if section == "templates":
+            if picking:
+                return redirect(url_for("dashboard", section="templates", picker=1, chosen=message))
+            flash("Template saved.")
+        else:
+            flash(message, "import-success" if importing else "message")
+    if picking:
+        return redirect(url_for("dashboard", section="templates", picker=1, use=request.form.get("source_id", type=int)))
     if section == "contacts" and action == "update" and request.args.get("list_id", type=int) is not None:
         return redirect(url_for(
             "dashboard", section=section, list_id=request.args.get("list_id", type=int),
@@ -412,11 +440,17 @@ def save_content(db, section, action):
             raise ValueError("Choose a template category.")
         values = required("name"), required("html", 500000), category
         if record_id:
-            db.execute("UPDATE templates SET name=%s, html=%s, category=coalesce(%s, category) WHERE id=%s",
-                       (*values, record_id))
+            template = db.execute("""
+                UPDATE templates SET name=%s, html=%s, category=coalesce(%s, category)
+                WHERE id=%s AND library_key IS NULL RETURNING id
+                """, (*values, record_id)).fetchone()
+            if template is None:
+                raise ValueError("Choose Use This Template to save a copy of a library original.")
         else:
-            db.execute("INSERT INTO templates(name, html, category) VALUES (%s, %s, %s)", values)
-        return "Template saved."
+            template = db.execute("""
+                INSERT INTO templates(name, html, category) VALUES (%s, %s, %s) RETURNING id
+                """, values).fetchone()
+        return template["id"]
     elif section == "campaigns":
         schedule = request.form.get("schedule")
         scheduled_at = datetime.fromisoformat(schedule).replace(tzinfo=timezone.utc) if schedule else None

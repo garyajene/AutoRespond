@@ -12,10 +12,13 @@
 </select></label>
 {% endmacro %}
 {% macro template_select(selected=none) %}
+<div class="template-select">
 <label>Template<select name="template_id" required>
 {% if not templates %}<option value="">Create a template first</option>{% endif %}
 {% for template in templates %}<option value="{{ template.id }}"{% if selected == template.id %} selected{% endif %}>{{ template.name }}</option>{% endfor %}
 </select></label>
+<button type="button" class="quiet" data-browse-templates>Browse template gallery</button>
+</div>
 {% endmacro %}
 {% macro step_form(sequence, step=none) %}
 {{ form_start('step') }}
@@ -187,6 +190,13 @@
     <details><summary>Add sequence step</summary>{{ step_form(row) }}</details>
   </section>
   {% endfor %}
+  {% endif %}
+  {% if section in ('campaigns', 'autoresponders') %}
+  <dialog id="template-picker" aria-labelledby="template-picker-title" data-gallery="{{ url_for('dashboard', section='templates', picker=1) }}">
+    <div class="split"><h2 id="template-picker-title">Template gallery</h2><form method="dialog"><button class="quiet">Close</button></form></div>
+    <iframe title="Choose an email template"></iframe>
+  </dialog>
+  <script src="{{ url_for('static', filename='template-picker.js') }}" defer></script>
   {% endif %}
 </main>
 {% endblock %}
