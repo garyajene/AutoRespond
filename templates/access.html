@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="gate">
+  <div class="brand"><span class="mark">@</span> AutoSponder</div>
+  {% if setup %}
+  <h1>Administrator setup</h1>
+  <p>Set <code>ADMIN_PASSWORD</code> in the service environment to a password of at least 16 characters, then restart the service.</p>
+  {% elif opt_out %}
+  <h1>{{ 'You’re unsubscribed' if done else 'Unsubscribe' }}</h1>
+  {% if not done %}<p>Stop receiving emails from this sender.</p><form method="post"><button>Unsubscribe</button></form>{% endif %}
+  {% else %}
+  <h1>Administrator login</h1>
+  {% for message in get_flashed_messages() %}<p role="alert" class="notice">{{ message }}</p>{% endfor %}
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ session.csrf }}">
+    <label>Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
+    <button>Sign in</button>
+  </form>
+  {% endif %}
+</main>
+{% endblock %}

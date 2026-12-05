@@ -1,16 +1,367 @@
-
+import csv
+import hashlib
+import hmac
+import io
 import os
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import re
+import secrets
+from datetime import datetime, timezone
+from functools import wraps
 
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        message = b"AutoRespond is running successfully!"
-        self.send_response(200)
-        self.send_header("Content-Type", "text/plain")
-        self.send_header("Content-Length", str(len(message)))
-        self.end_headers()
-        self.wfile.write(message)
+import click
+from flask import (
+    Flask, abort, flash, redirect, render_template, request, session, url_for,
+)
+from werkzeug.middleware.proxy_fix import ProxyFix
+from psycopg import Error
 
-port = int(os.environ.get("PORT", 8080))
-server = HTTPServer(("0.0.0.0", port), Handler)
-server.serve_forever()
+from db import connect, initialize, unsubscribe
+
+app = Flask(__name__)
+password = os.getenv("ADMIN_PASSWORD", "")
+if len(password) >= 16:
+    app.secret_key = hashlib.sha256(b"AutoSponder session v1\0" + password.encode()).digest()
+app.config.update(
+    MAX_CONTENT_LENGTH=16 * 1024 * 1024,
+    SESSION_COOKIE_SECURE=os.getenv("LOCAL_HTTP") != "1",
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+)
+if os.getenv("RAILWAY_ENVIRONMENT_ID"):
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
+
+EMAIL = re.compile(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+")
+VIEWS = ("overview", "contacts", "campaigns", "templates", "autoresponders")
+
+
+@app.after_request
+def security_headers(response):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
+    return response
+
+
+def admin(view):
+    @wraps(view)
+    def protected(*args, **kwargs):
+        if not app.secret_key:
+            return render_template("access.html", setup=True), 503
+        if not session.get("admin"):
+            return redirect(url_for("login"))
+        if request.method == "POST" and not hmac.compare_digest(
+            request.form.get("csrf", "").encode(), session["csrf"].encode()
+        ):
+            abort(400)
+        return view(*args, **kwargs)
+    return protected
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not app.secret_key:
+        return render_template("access.html", setup=True), 503
+    if request.method == "POST":
+        if not hmac.compare_digest(
+            request.form.get("csrf", "").encode(), session.get("csrf", "-").encode()
+        ):
+            abort(400)
+        if hmac.compare_digest(request.form.get("password", "").encode(), password.encode()):
+            session.clear()
+            session.update(admin=True, csrf=secrets.token_urlsafe(32))
+            return redirect(url_for("dashboard"))
+        flash("Incorrect password.")
+    session.setdefault("csrf", secrets.token_urlsafe(32))
+    return render_template("access.html")
+
+
+@app.post("/logout")
+@admin
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.get("/health")
+def health():
+    try:
+        with connect() as db:
+            db.execute("SELECT 1 FROM contacts LIMIT 1")
+    except (Error, KeyError):
+        return {"status": "database unavailable"}, 503
+    return {"status": "ok"}
+
+
+@app.route("/unsubscribe/<uuid:token>", methods=["GET", "POST"])
+def opt_out(token):
+    with connect() as db:
+        contact = db.execute("SELECT id, status FROM contacts WHERE unsubscribe_token = %s", (token,)).fetchone()
+        if contact is None:
+            abort(404)
+        done = contact["status"] == "unsubscribed"
+        if request.method == "POST":
+            unsubscribe(db, contact["id"], "Unsubscribe link")
+            done = True
+    return render_template("access.html", opt_out=True, done=done)
+
+
+@app.get("/")
+@app.get("/<section>")
+@admin
+def dashboard(section="overview"):
+    if section not in VIEWS:
+        abort(404)
+    try:
+        page = max(1, min(1000000, int(request.args.get("page", 1))))
+        selected = int(request.args["edit"]) if request.args.get("edit") else None
+    except ValueError:
+        abort(400)
+    query = request.args.get("q", "").strip()
+    with connect() as db:
+        lists = db.execute("SELECT * FROM email_lists ORDER BY name").fetchall()
+        templates = db.execute("SELECT * FROM templates ORDER BY name, id").fetchall()
+        stats = rows = steps = history = forms = None
+        more = False
+        if section == "overview":
+            stats = db.execute("""
+                SELECT (SELECT count(*) FROM contacts) AS contacts,
+                    (SELECT count(*) FROM email_lists) AS lists,
+                    (SELECT count(*) FROM campaigns) AS campaigns,
+                    (SELECT count(*) FROM sequences WHERE active_since IS NOT NULL) AS sequences
+                """).fetchone()
+            history = db.execute("""
+                SELECT h.status, h.detail, h.updated_at, c.email FROM email_history h
+                JOIN contacts c ON c.id = h.contact_id ORDER BY h.id DESC LIMIT 15
+                """).fetchall()
+        elif section == "contacts":
+            rows = db.execute("""
+                SELECT c.*, ARRAY(SELECT m.list_id FROM memberships m WHERE m.contact_id = c.id) AS list_ids
+                FROM contacts c WHERE strpos(email, lower(%s)) > 0
+                ORDER BY id DESC LIMIT 51 OFFSET %s
+                """, (query, (page - 1) * 50)).fetchall()
+            more = len(rows) > 50
+            rows = rows[:50]
+        elif section == "campaigns":
+            rows = db.execute("SELECT * FROM campaigns ORDER BY id DESC").fetchall()
+        elif section == "autoresponders":
+            rows = db.execute("SELECT * FROM sequences ORDER BY id DESC").fetchall()
+            steps = db.execute("SELECT * FROM sequence_steps ORDER BY day").fetchall()
+        else:
+            rows = templates
+        if selected is not None and rows is not None:
+            forms = next((row for row in rows if row["id"] == selected), None)
+    return render_template("dashboard.html", VIEWS=VIEWS, **locals())
+
+
+def required(name, limit=200):
+    value = request.form.get(name, "").strip()
+    if not value or len(value) > limit:
+        raise ValueError(f"Enter a valid {name.replace('_', ' ')}.")
+    return value
+
+
+def contact_values(email, first="", last="", status="subscribed"):
+    email = email.strip().lower()
+    if len(email) > 254 or not EMAIL.fullmatch(email):
+        raise ValueError("Invalid email address.")
+    if status not in ("subscribed", "unsubscribed"):
+        raise ValueError("Use subscribed or unsubscribed for status.")
+    return email, first.strip()[:200], last.strip()[:200], status
+
+
+def import_contacts(db, rows, list_id):
+    with db.cursor().copy("COPY incoming_contacts FROM STDIN") as stream:
+        for row in rows:
+            stream.write_row(row)
+    db.execute("""
+        INSERT INTO contacts(email, first_name, last_name)
+        SELECT DISTINCT ON (email) email, first_name, last_name
+        FROM incoming_contacts ORDER BY email, status DESC, first_name, last_name
+        ON CONFLICT(email) DO NOTHING
+        """)
+    db.execute("""
+        WITH suppressed AS (
+            UPDATE contacts c SET status = 'unsubscribed', unsubscribed_at = now()
+            WHERE c.status = 'subscribed' AND EXISTS (
+                SELECT 1 FROM incoming_contacts i WHERE i.email = c.email AND i.status = 'unsubscribed'
+            ) RETURNING c.id
+        )
+        INSERT INTO email_history(contact_id, status, detail)
+        SELECT id, 'unsubscribed', 'CSV import' FROM suppressed
+        """)
+    if list_id:
+        db.execute("""
+            INSERT INTO memberships(contact_id, list_id)
+            SELECT DISTINCT c.id, %s FROM incoming_contacts i JOIN contacts c USING (email)
+            ON CONFLICT DO NOTHING
+            """, (list_id,))
+
+
+@app.post("/manage/<section>/<action>")
+@admin
+def manage(section, action):
+    actions = {
+        "contacts": {"add", "import", "update", "list"},
+        "campaigns": {"save"},
+        "templates": {"save"},
+        "autoresponders": {"save", "step", "remove-step"},
+    }
+    if action not in actions.get(section, set()):
+        abort(404)
+    try:
+        with connect() as db:
+            if section == "contacts":
+                message = manage_contacts(db, action)
+            else:
+                message = save_content(db, section, action)
+    except (ValueError, UnicodeError, csv.Error) as error:
+        flash(str(error))
+    except Error:
+        flash("The change could not be saved. Check the selections and try again.")
+    else:
+        flash(message)
+    return redirect(url_for("dashboard", section=section))
+
+
+def manage_contacts(db, action):
+    if action == "list":
+        db.execute("INSERT INTO email_lists(name) VALUES (%s) ON CONFLICT DO NOTHING", (required("name"),))
+        return "List saved."
+    if action == "update":
+        contact_id = int(required("id"))
+        db.execute("SELECT id FROM contacts WHERE id = %s FOR UPDATE", (contact_id,))
+        if request.form.get("unsubscribe"):
+            unsubscribe(db, contact_id, "Administrator")
+        db.execute("UPDATE contacts SET first_name=%s, last_name=%s WHERE id=%s",
+                   (request.form.get("first_name", "")[:200], request.form.get("last_name", "")[:200], contact_id))
+        list_ids = [int(value) for value in request.form.getlist("lists")]
+        db.execute("DELETE FROM memberships WHERE contact_id=%s AND NOT (list_id = ANY(%s))",
+                   (contact_id, list_ids))
+        db.execute("""
+            INSERT INTO memberships(contact_id, list_id) SELECT %s, unnest(%s::bigint[])
+            ON CONFLICT DO NOTHING
+            """, (contact_id, list_ids))
+        return "Contact updated."
+    list_id = request.form.get("list_id") or None
+    if action == "add":
+        values = contact_values(required("email", 254), request.form.get("first_name", ""), request.form.get("last_name", ""))
+        contact = db.execute("""
+            INSERT INTO contacts(email, first_name, last_name) VALUES (%s, %s, %s)
+            ON CONFLICT(email) DO NOTHING RETURNING id
+            """, values[:3]).fetchone()
+        if list_id:
+            db.execute("""
+                INSERT INTO memberships(contact_id, list_id)
+                SELECT id, %s FROM contacts WHERE email=%s ON CONFLICT DO NOTHING
+                """, (list_id, values[0]))
+        return "Contact saved." if contact else "That email already exists. Subscription status was preserved."
+    upload = request.files.get("csv")
+    if not upload:
+        raise ValueError("Choose a CSV file.")
+    reader = csv.DictReader(io.TextIOWrapper(upload.stream, encoding="utf-8-sig", newline=""), strict=True)
+    headers = [field.strip().lower() for field in reader.fieldnames or ()]
+    if "email" not in headers or len(headers) != len(set(headers)):
+        raise ValueError("The CSV needs a unique email column.")
+    reader.fieldnames = headers
+    count = 0
+
+    def rows():
+        nonlocal count
+        for record in reader:
+            try:
+                if None in record or None in record.values():
+                    raise ValueError("Column count does not match the header.")
+                yield contact_values(record["email"], record.get("first_name", ""), record.get("last_name", ""),
+                                     record.get("status", "").strip().lower() or "subscribed")
+            except ValueError as error:
+                raise ValueError(f"CSV line {reader.line_num}: {error}") from error
+            count += 1
+
+    db.execute("""
+        CREATE TEMP TABLE incoming_contacts(email text, first_name text, last_name text, status text)
+        ON COMMIT DROP
+        """)
+    import_contacts(db, rows(), list_id)
+    return f"Processed {count:,} CSV rows. Duplicate contacts were merged by email."
+
+
+def save_content(db, section, action):
+    record_id = request.form.get("id", type=int)
+    if section == "templates":
+        values = required("name"), required("html", 500000)
+        if record_id:
+            db.execute("UPDATE templates SET name=%s, html=%s WHERE id=%s", (*values, record_id))
+        else:
+            db.execute("INSERT INTO templates(name, html) VALUES (%s, %s)", values)
+    elif section == "campaigns":
+        schedule = request.form.get("schedule")
+        scheduled_at = datetime.fromisoformat(schedule).replace(tzinfo=timezone.utc) if schedule else None
+        values = (required("name"), required("subject"), int(required("list_id")),
+                  int(required("template_id")), "scheduled" if schedule else "draft", scheduled_at)
+        if record_id:
+            result = db.execute("""
+                UPDATE campaigns SET name=%s, subject=%s, list_id=%s, template_id=%s, status=%s, scheduled_at=%s
+                WHERE id=%s AND status IN ('draft', 'scheduled')
+                """, (*values, record_id))
+            if not result.rowcount:
+                raise ValueError("Only draft or scheduled campaigns can be edited.")
+        else:
+            db.execute("""
+                INSERT INTO campaigns(name, subject, list_id, template_id, status, scheduled_at)
+                VALUES (%s,%s,%s,%s,%s,%s)
+                """, values)
+    elif action == "step":
+        values = int(required("day")), required("subject"), int(required("template_id"))
+        sequence_id = int(required("sequence_id"))
+        if record_id:
+            db.execute("""
+                UPDATE sequence_steps SET day=%s, subject=%s, template_id=%s WHERE id=%s AND sequence_id=%s
+                """, (*values, record_id, sequence_id))
+        else:
+            db.execute("""
+                INSERT INTO sequence_steps(day, subject, template_id, sequence_id) VALUES (%s,%s,%s,%s)
+                """, (*values, sequence_id))
+    elif action == "remove-step":
+        db.execute("DELETE FROM sequence_steps WHERE id=%s AND sequence_id=%s",
+                   (record_id, int(required("sequence_id"))))
+    else:
+        values = required("name"), int(required("list_id"))
+        active = bool(request.form.get("active"))
+        if record_id:
+            db.execute("""
+                UPDATE sequences SET name=%s, list_id=%s,
+                    active_since=CASE WHEN %s THEN coalesce(active_since, now()) ELSE NULL END WHERE id=%s
+                """, (*values, active, record_id))
+        else:
+            db.execute("""
+                INSERT INTO sequences(name, list_id, active_since) VALUES (%s,%s,CASE WHEN %s THEN now() END)
+                """, (*values, active))
+    return "Saved."
+
+
+@app.cli.command("init-db")
+def init_db_command():
+    initialize()
+
+
+@app.cli.command("send-due")
+@click.option("--limit", type=click.IntRange(1, 1000), default=100)
+def send_due_command(limit):
+    from mail import send_due
+    send_due(limit)
+
+
+@app.cli.command("apply-ses-event")
+@click.argument("event", type=click.File("r"))
+def apply_ses_event(event):
+    import json
+    from mail import apply_feedback
+    click.echo(apply_feedback(json.load(event)))
+
+
+if __name__ == "__main__":
+    initialize()
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8080")))

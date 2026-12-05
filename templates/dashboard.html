@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% set labels = {'overview':'Overview', 'contacts':'Contacts', 'campaigns':'Campaigns', 'templates':'Templates', 'autoresponders':'Autoresponders'} %}
+{% block title %}{{ labels[section] }} · AutoSponder{% endblock %}
+{% macro form_start(action) %}
+<form method="post" action="{{ url_for('manage', section=section, action=action) }}"{% if action == 'import' %} enctype="multipart/form-data"{% endif %}>
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+{% endmacro %}
+{% macro list_select(selected=none, optional=false) %}
+<label>Email list<select name="list_id" {% if not optional %}required{% endif %}>
+{% if optional %}<option value="">No list</option>{% endif %}
+{% for list in lists %}<option value="{{ list.id }}"{% if selected == list.id %} selected{% endif %}>{{ list.name }}</option>{% endfor %}
+</select></label>
+{% endmacro %}
+{% macro template_select(selected=none) %}
+<label>Template<select name="template_id" required>
+{% if not templates %}<option value="">Create a template first</option>{% endif %}
+{% for template in templates %}<option value="{{ template.id }}"{% if selected == template.id %} selected{% endif %}>{{ template.name }}</option>{% endfor %}
+</select></label>
+{% endmacro %}
+{% macro step_form(sequence, step=none) %}
+{{ form_start('step') }}
+<input type="hidden" name="sequence_id" value="{{ sequence.id }}">
+{% if step %}<input type="hidden" name="id" value="{{ step.id }}">{% endif %}
+<div class="fields">
+<label>Day<input type="number" min="1" name="day" value="{{ step.day if step else '' }}" required></label>
+<label>Subject<input name="subject" maxlength="200" value="{{ step.subject if step else '' }}" required></label>
+{{ template_select(step.template_id if step else none) }}
+</div>
+<button>{{ 'Save step' if step else 'Add step' }}</button>
+</form>
+{% endmacro %}
+{% block body %}
+<aside class="sidebar">
+  <a class="brand" href="{{ url_for('dashboard') }}"><span class="mark">@</span> AutoSponder</a>
+  <nav aria-label="Dashboard">
+    {% for item in VIEWS %}
+    <a href="{{ url_for('dashboard', section=item) }}"{% if item == section %} aria-current="page"{% endif %}>{{ labels[item] }}</a>
+    {% endfor %}
+  </nav>
+  <form method="post" action="{{ url_for('logout') }}">
+    <input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="quiet">Sign out</button>
+  </form>
+</aside>
+<main class="workspace">
+  <header><h1>{{ labels[section] }}</h1></header>
+  {% for message in get_flashed_messages() %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
+  {% if section == 'overview' %}
+  <div class="stats">
+    {% for key, label, target in [('contacts','Total contacts','contacts'),('lists','Email lists','contacts'),('campaigns','Campaigns','campaigns'),('sequences','Active sequences','autoresponders')] %}
+    <a class="card stat" href="{{ url_for('dashboard', section=target) }}"><span>{{ label }}</span><strong>{{ '{:,}'.format(stats[key]) }}</strong></a>
+    {% endfor %}
+  </div>
+  <section class="card">
+    <h2>Recent email activity</h2>
+    {% if history %}
+    <div class="table-scroll"><table><thead><tr><th>Email</th><th>Status</th><th>Details</th><th>Updated</th></tr></thead>
+    <tbody>{% for entry in history %}<tr><td>{{ entry.email }}</td><td><span class="pill">{{ entry.status }}</span></td><td>{{ entry.detail or '—' }}</td><td>{{ entry.updated_at.strftime('%Y-%m-%d %H:%M UTC') }}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}<p class="muted">No email activity yet.</p>{% endif %}
+  </section>
+  {% elif section == 'contacts' %}
+  <div class="grid">
+    <section class="card">
+      <h2>Add contact</h2>
+      {{ form_start('add') }}
+      <label>Email<input name="email" type="email" maxlength="254" required></label>
+      <div class="fields"><label>First name<input name="first_name"></label><label>Last name<input name="last_name"></label></div>
+      {{ list_select(optional=true) }}
+      <button>Add contact</button></form>
+    </section>
+    <section class="card">
+      <h2>Import CSV</h2>
+      <p class="muted">Use <code>email</code> and optionally <code>first_name</code>, <code>last_name</code> and <code>status</code>. Unsubscribed contacts stay unsubscribed.</p>
+      {{ form_start('import') }}
+      <label>CSV file<input type="file" name="csv" accept=".csv,text/csv" required></label>
+      {{ list_select(optional=true) }}
+      <button>Import contacts</button></form>
+    </section>
+  </div>
+  <section class="card">
+    <h2>Email lists</h2>
+    <div class="pills">{% for list in lists %}<span class="pill">{{ list.name }}</span>{% endfor %}</div>
+    {{ form_start('list') }}
+    <div class="fields"><label>New list name<input name="name" maxlength="200" required></label><button>Add list</button></div></form>
+  </section>
+  <section class="card">
+    <h2>Contact directory</h2>
+    <form method="get" class="fields"><label>Search by email<input type="search" name="q" value="{{ query }}"></label><button>Search</button></form>
+    {% if rows %}
+    <div class="table-scroll"><table><thead><tr><th>Email</th><th>Name</th><th>Signed up (UTC)</th><th>Status</th><th>Lists</th><th></th></tr></thead>
+    <tbody>{% for row in rows %}
+    <tr><td>{{ row.email }}</td><td>{{ (row.first_name ~ ' ' ~ row.last_name)|trim or '—' }}</td><td>{{ row.signed_up_at.strftime('%Y-%m-%d') }}</td><td><span class="pill">{{ row.status }}</span></td><td>{% for list in lists if list.id in row.list_ids %}{{ list.name }}{{ ', ' if not loop.last }}{% else %}—{% endfor %}</td><td><a href="{{ url_for('dashboard', section=section, page=page, q=query, edit=row.id) }}#edit">Edit<span class="sr-only"> {{ row.email }}</span></a></td></tr>
+    {% endfor %}</tbody></table></div>
+    {% else %}<p class="muted">No matching contacts.</p>{% endif %}
+    <div class="pager">
+      {% if page > 1 %}<a href="{{ url_for('dashboard', section=section, page=page-1, q=query) }}">Previous</a>{% endif %}
+      {% if more %}<a href="{{ url_for('dashboard', section=section, page=page+1, q=query) }}">Next</a>{% endif %}
+    </div>
+  </section>
+  {% if forms %}
+  <section class="card" id="edit">
+    <h2>Edit {{ forms.email }}</h2>
+    {{ form_start('update') }}<input type="hidden" name="id" value="{{ forms.id }}">
+    <div class="fields"><label>First name<input name="first_name" value="{{ forms.first_name }}"></label><label>Last name<input name="last_name" value="{{ forms.last_name }}"></label></div>
+    <fieldset><legend>Email lists</legend>{% for list in lists %}<label class="check"><input type="checkbox" name="lists" value="{{ list.id }}"{% if list.id in forms.list_ids %} checked{% endif %}>{{ list.name }}</label>{% endfor %}</fieldset>
+    {% if forms.status == 'subscribed' %}<label class="check"><input type="checkbox" name="unsubscribe">Unsubscribe this contact from all email</label>{% endif %}
+    <button>Save contact</button></form>
+  </section>
+  {% endif %}
+  {% elif section == 'campaigns' %}
+  <section class="card" id="edit">
+    <h2>{{ 'Edit newsletter' if forms else 'Create newsletter' }}</h2>
+    {{ form_start('save') }}
+    {% if forms %}<input type="hidden" name="id" value="{{ forms.id }}">{% endif %}
+    <div class="fields"><label>Campaign name<input name="name" value="{{ forms.name if forms else '' }}" required></label><label>Subject<input name="subject" value="{{ forms.subject if forms else '' }}" required></label></div>
+    <div class="fields">{{ list_select(forms.list_id if forms else none) }}{{ template_select(forms.template_id if forms else none) }}</div>
+    <label>Schedule (UTC, optional)<input name="schedule" type="datetime-local" value="{{ forms.scheduled_at.strftime('%Y-%m-%dT%H:%M') if forms and forms.scheduled_at else '' }}"></label>
+    <p class="muted">Leave the date blank to save a draft. Scheduled newsletters require a separate send run.</p>
+    <button>Save newsletter</button></form>
+  </section>
+  <section class="card">
+    <h2>Newsletters</h2>
+    {% if rows %}<div class="table-scroll"><table><thead><tr><th>Name</th><th>Subject</th><th>Status</th><th>Scheduled (UTC)</th><th></th></tr></thead><tbody>
+    {% for row in rows %}<tr><td>{{ row.name }}</td><td>{{ row.subject }}</td><td><span class="pill">{{ row.status }}</span></td><td>{{ row.scheduled_at.strftime('%Y-%m-%d %H:%M') if row.scheduled_at else '—' }}</td><td>{% if row.status in ('draft','scheduled') %}<a href="{{ url_for('dashboard', section=section, edit=row.id) }}#edit">Edit<span class="sr-only"> {{ row.name }}</span></a>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>{% else %}<p class="muted">No newsletters yet.</p>{% endif %}
+  </section>
+  {% elif section == 'templates' %}
+  <section class="card" id="edit">
+    <h2>{{ 'Edit template' if forms else 'Create template' }}</h2>
+    {{ form_start('save') }}
+    {% if forms %}<input type="hidden" name="id" value="{{ forms.id }}">{% endif %}
+    <label>Template name<input name="name" value="{{ forms.name if forms else '' }}" required></label>
+    <label>Email HTML<textarea name="html" rows="10" required>{{ forms.html if forms else '' }}</textarea></label>
+    <p class="muted">Use <code>{% raw %}{{unsubscribe_url}}{% endraw %}</code> in your own unsubscribe link, or AutoSponder will add one.</p>
+    <button>Save template</button></form>
+  </section>
+  <section class="card">
+    <h2>Saved templates</h2>
+    {% if rows %}<ul class="records">{% for row in rows %}<li><span>{{ row.name }}</span><a href="{{ url_for('dashboard', section=section, edit=row.id) }}#edit">Edit<span class="sr-only"> {{ row.name }}</span></a></li>{% endfor %}</ul>
+    {% else %}<p class="muted">No templates yet.</p>{% endif %}
+  </section>
+  {% else %}
+  <section class="card" id="edit">
+    <h2>{{ 'Edit sequence' if forms else 'Create sequence' }}</h2>
+    {{ form_start('save') }}
+    {% if forms %}<input type="hidden" name="id" value="{{ forms.id }}">{% endif %}
+    <div class="fields"><label>Sequence name<input name="name" value="{{ forms.name if forms else '' }}" required></label>{{ list_select(forms.list_id if forms else none) }}</div>
+    <label class="check"><input type="checkbox" name="active"{% if forms and forms.active_since %} checked{% endif %}>Active</label>
+    <p class="muted">Day 1 is due at enrollment. Activating a sequence enrolls existing subscribers on its list.</p>
+    <button>Save sequence</button></form>
+  </section>
+  {% if not rows %}<section class="card"><p class="muted">No sequences yet.</p></section>{% endif %}
+  {% for row in rows %}
+  <section class="card">
+    <div class="split"><h2>{{ row.name }}</h2><a href="{{ url_for('dashboard', section=section, edit=row.id) }}#edit">Edit sequence</a></div>
+    <p class="muted">{{ 'Active' if row.active_since else 'Inactive' }} · {% for list in lists if list.id == row.list_id %}{{ list.name }}{% endfor %}</p>
+    {% for step in steps if step.sequence_id == row.id %}
+    <details><summary>Day {{ step.day }} · {{ step.subject }}</summary>
+      {{ step_form(row, step) }}
+      {{ form_start('remove-step') }}<input type="hidden" name="id" value="{{ step.id }}"><input type="hidden" name="sequence_id" value="{{ row.id }}"><button class="quiet">Remove unused step</button></form>
+    </details>
+    {% endfor %}
+    <details><summary>Add sequence step</summary>{{ step_form(row) }}</details>
+  </section>
+  {% endfor %}
+  {% endif %}
+</main>
+{% endblock %}
