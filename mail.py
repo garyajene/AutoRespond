@@ -8,16 +8,18 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from db import connect, unsubscribe
+from media import MEDIA_LOCK
 
 
 def enqueue(db):
+    db.execute("SELECT pg_advisory_xact_lock_shared(%s)", (MEDIA_LOCK,))
     db.execute("""
         WITH starting AS (
             UPDATE campaigns SET status='sending'
             WHERE status='scheduled' AND scheduled_at <= now() RETURNING *
         )
         INSERT INTO email_history(contact_id, campaign_id, status, subject, html)
-        SELECT c.id, p.id, 'queued', p.subject, t.html
+        SELECT c.id, p.id, 'queued', p.subject, coalesce(p.email_html, t.html)
         FROM starting p JOIN templates t ON t.id=p.template_id
         JOIN memberships m ON m.list_id=p.list_id JOIN contacts c ON c.id=m.contact_id
         WHERE p.status='sending' AND c.status='subscribed'
@@ -25,7 +27,7 @@ def enqueue(db):
         """)
     db.execute("""
         INSERT INTO email_history(contact_id, step_id, status, subject, html)
-        SELECT c.id, s.id, 'queued', s.subject, t.html
+        SELECT c.id, s.id, 'queued', s.subject, coalesce(s.email_html, t.html)
         FROM sequences a JOIN sequence_steps s ON s.sequence_id=a.id
         JOIN templates t ON t.id=s.template_id JOIN memberships m ON m.list_id=a.list_id
         JOIN contacts c ON c.id=m.contact_id

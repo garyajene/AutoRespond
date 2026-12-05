@@ -72,3 +72,14 @@ CREATE TABLE IF NOT EXISTS email_history (
 CREATE INDEX IF NOT EXISTS email_history_queue ON email_history(id) WHERE status = 'queued';
 CREATE INDEX IF NOT EXISTS memberships_contact ON memberships(contact_id);
 INSERT INTO email_lists(name) VALUES ('T-Shirt Help Desk'), ('Pixelnoise') ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS media_images (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    filename text NOT NULL,
+    image_data bytea NOT NULL,
+    mime_type text NOT NULL CHECK (mime_type IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif')),
+    file_size integer NOT NULL CHECK (file_size BETWEEN 1 AND 5242880),
+    uploaded_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS email_html text;
+ALTER TABLE sequence_steps ADD COLUMN IF NOT EXISTS email_html text;

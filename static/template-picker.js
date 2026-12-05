@@ -8,7 +8,7 @@ if (picker) {
     document.querySelectorAll("[data-browse-templates]").forEach((button) => {
         button.addEventListener("click", () => {
             select = button.closest(".template-select").querySelector("select");
-            frame.src = picker.dataset.gallery;
+            frame.src = button.dataset.gallery || picker.dataset.gallery;
             picker.showModal();
         });
     });

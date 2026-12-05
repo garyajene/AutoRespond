@@ -1,0 +1,15 @@
+<section class="card" id="media-library" data-api="{{ url_for('media_collection') }}" data-csrf="{{ session.csrf }}">
+  <div class="split">
+    <label>Search images<input type="search" id="media-search" placeholder="Search by filename"></label>
+    <label class="template-button" for="media-upload">Choose images</label>
+  </div>
+  <input id="media-upload" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple>
+  <div id="media-drop" class="media-drop">Drop PNG, JPEG, WebP, or GIF files here (up to 5 MB each).</div>
+  <p id="media-status" role="status" aria-live="polite"></p>
+  <div id="media-grid" class="template-grid"></div>
+  <dialog id="media-preview" aria-labelledby="media-preview-name">
+    <div class="split"><h2 id="media-preview-name"></h2><form method="dialog"><button class="quiet">Close</button></form></div>
+    <img alt="">
+  </dialog>
+</section>
+<script src="{{ url_for('static', filename='media-library.js') }}" type="module"></script>
