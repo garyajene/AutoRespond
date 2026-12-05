@@ -32,6 +32,12 @@ if os.getenv("RAILWAY_ENVIRONMENT_ID"):
 
 EMAIL = re.compile(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+")
 VIEWS = ("overview", "contacts", "campaigns", "templates", "autoresponders")
+TEMPLATE_CATEGORIES = ("Newsletter", "Marketing", "Ecommerce", "Account", "Authentication", "Custom")
+STARTER_CATEGORIES = {
+    "Starter: Newsletter": "Newsletter",
+    "Starter: Product Announcement": "Marketing",
+    "Starter: Promotional Email": "Marketing",
+}
 
 
 @app.after_request
@@ -42,8 +48,16 @@ def security_headers(response):
     response.headers["Content-Security-Policy"] = (
         "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     )
-    if request.endpoint == "dashboard" and (request.view_args or {}).get("section") == "contacts":
+    section = (request.view_args or {}).get("section")
+    if request.endpoint == "dashboard" and section in ("contacts", "templates"):
         response.headers["Content-Security-Policy"] += "; script-src 'self'"
+    if request.endpoint == "dashboard" and section == "templates":
+        response.headers["Content-Security-Policy"] += "; frame-src 'self'"
+    if request.endpoint == "template_preview" and response.status_code == 200:
+        response.headers["Content-Security-Policy"] = (
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; "
+            "form-action 'none'; frame-ancestors 'self'; base-uri 'none'"
+        )
     return response
 
 
@@ -159,10 +173,43 @@ def dashboard(section="overview"):
             rows = db.execute("SELECT * FROM sequences ORDER BY id DESC").fetchall()
             steps = db.execute("SELECT * FROM sequence_steps ORDER BY day").fetchall()
         else:
-            rows = templates
-        if selected is not None and rows is not None:
+            category = request.args.get("category", "")
+            preview_id = request.args.get("preview", type=int)
+            source_id = request.args.get("use", type=int)
+            for template in templates:
+                template["category"] = template["category"] or STARTER_CATEGORIES.get(template["name"], "Custom")
+            preview = next((item for item in templates if item["id"] == preview_id), None)
+            source = next((item for item in templates if item["id"] == source_id), None)
+            rows = [
+                item for item in templates
+                if (not category or item["category"] == category)
+                and query.casefold() in (item["name"] + " " + item["category"]).casefold()
+            ]
+            if selected is not None:
+                forms = next((item for item in templates if item["id"] == selected), None)
+        if section != "templates" and selected is not None and rows is not None:
             forms = next((row for row in rows if row["id"] == selected), None)
-    return render_template("dashboard.html", VIEWS=VIEWS, **locals())
+    return render_template(
+        "dashboard.html", VIEWS=VIEWS, TEMPLATE_CATEGORIES=TEMPLATE_CATEGORIES,
+        STARTER_CATEGORIES=STARTER_CATEGORIES, **locals(),
+    )
+
+
+@app.get("/templates/<int:template_id>/preview")
+@app.post("/templates/preview", defaults={"template_id": None})
+@admin
+def template_preview(template_id):
+    if template_id is None:
+        html = request.form.get("html", "")
+        if len(html) > 500000:
+            abort(413)
+    else:
+        with connect() as db:
+            template = db.execute("SELECT html FROM templates WHERE id=%s", (template_id,)).fetchone()
+        if template is None:
+            abort(404)
+        html = template["html"]
+    return html.replace("{{unsubscribe_url}}", "#"), 200, {"Content-Type": "text/html; charset=utf-8"}
 
 
 def required(name, limit=200):
@@ -360,11 +407,16 @@ def manage_contacts(db, action):
 def save_content(db, section, action):
     record_id = request.form.get("id", type=int)
     if section == "templates":
-        values = required("name"), required("html", 500000)
+        category = request.form.get("category") or None
+        if category and category not in TEMPLATE_CATEGORIES:
+            raise ValueError("Choose a template category.")
+        values = required("name"), required("html", 500000), category
         if record_id:
-            db.execute("UPDATE templates SET name=%s, html=%s WHERE id=%s", (*values, record_id))
+            db.execute("UPDATE templates SET name=%s, html=%s, category=coalesce(%s, category) WHERE id=%s",
+                       (*values, record_id))
         else:
-            db.execute("INSERT INTO templates(name, html) VALUES (%s, %s)", values)
+            db.execute("INSERT INTO templates(name, html, category) VALUES (%s, %s, %s)", values)
+        return "Template saved."
     elif section == "campaigns":
         schedule = request.form.get("schedule")
         scheduled_at = datetime.fromisoformat(schedule).replace(tzinfo=timezone.utc) if schedule else None
