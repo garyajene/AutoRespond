@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS templates (
     name text NOT NULL,
     html text NOT NULL
 );
+CREATE TABLE IF NOT EXISTS template_seed_batches (
+    name text PRIMARY KEY
+);
 CREATE TABLE IF NOT EXISTS campaigns (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name text NOT NULL,
