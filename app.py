@@ -75,6 +75,8 @@ def security_headers(response):
                 )
         if section == "media-library":
             response.headers["Content-Security-Policy"] += "; img-src 'self' https:; connect-src 'self'"
+    if request.endpoint == "campaign_send":
+        response.headers["Content-Security-Policy"] += "; script-src 'self'; connect-src 'self'"
     if request.endpoint == "public_image" and response.status_code == 200:
         response.headers["Cache-Control"] = "public, max-age=3600"
     if request.endpoint == "template_preview" and response.status_code == 200:
@@ -252,6 +254,34 @@ def dashboard(section="overview"):
     )
 
 
+@app.route("/campaigns/<int:campaign_id>/send", methods=["GET", "POST"])
+@admin
+def campaign_send(campaign_id):
+    from botocore.exceptions import BotoCoreError
+    from mail import send_campaign_batch, sending_enabled
+
+    if request.method == "POST":
+        try:
+            return send_campaign_batch(campaign_id, start=request.form.get("start") == "1")
+        except click.ClickException as error:
+            return {"error": error.message}, 409
+        except BotoCoreError:
+            return {"error": "Amazon SES could not be reached. Check the sending configuration and try again."}, 503
+        except Error:
+            app.logger.exception("Could not process campaign %s", campaign_id)
+            return {"error": "Sending paused. Open the campaign again to continue processing queued recipients."}, 503
+    with connect() as db:
+        campaign = db.execute("""
+            SELECT p.id, p.name, p.subject, p.status, l.name AS list_name,
+                (SELECT count(*) FROM memberships m JOIN contacts c ON c.id=m.contact_id
+                 WHERE m.list_id=p.list_id AND c.status='subscribed') AS recipients
+            FROM campaigns p JOIN email_lists l ON l.id=p.list_id WHERE p.id=%s
+            """, (campaign_id,)).fetchone()
+    if campaign is None:
+        abort(404)
+    return render_template("campaign_send.html", campaign=campaign, enabled=sending_enabled())
+
+
 @app.get("/templates/<int:template_id>/preview")
 @app.post("/templates/preview", defaults={"template_id": None})
 @admin
@@ -409,6 +439,7 @@ def manage(section, action):
     if action not in actions.get(section, set()):
         abort(404)
     importing = section == "contacts" and action == "import"
+    review_send = section == "campaigns" and request.form.get("intent") == "send"
     picking = section == "templates" and request.args.get("picker") == "1"
     builder_save = section == "templates" and request.form.get("builder") == "1"
     error_category = "import-error" if importing else "message"
@@ -446,6 +477,10 @@ def manage(section, action):
             flash("Template saved.")
             if builder_save:
                 return {"redirect": url_for("dashboard", section="templates")}
+        elif section == "campaigns":
+            if review_send:
+                return redirect(url_for("campaign_send", campaign_id=message))
+            flash("Saved.")
         else:
             flash(message, "import-success" if importing else "message")
     if picking:
@@ -573,7 +608,7 @@ def save_content(db, section, action):
                 """, values).fetchone()
         return template["id"]
     elif section == "campaigns":
-        schedule = request.form.get("schedule")
+        schedule = request.form.get("schedule") if record_id or request.form.get("intent") != "send" else None
         scheduled_at = datetime.fromisoformat(schedule).replace(tzinfo=timezone.utc) if schedule else None
         template_id = int(required("template_id"))
         attached = db.execute("SELECT template_id, email_html FROM campaigns WHERE id=%s", (record_id,)).fetchone() if record_id else None
@@ -587,15 +622,16 @@ def save_content(db, section, action):
         if record_id:
             result = db.execute("""
                 UPDATE campaigns SET name=%s, subject=%s, list_id=%s, template_id=%s, status=%s, scheduled_at=%s, email_html=%s
-                WHERE id=%s AND status IN ('draft', 'scheduled')
-                """, (*values, record_id))
-            if not result.rowcount:
+                WHERE id=%s AND status IN ('draft', 'scheduled') RETURNING id
+                """, (*values, record_id)).fetchone()
+            if result is None:
                 raise ValueError("Only draft or scheduled campaigns can be edited.")
         else:
-            db.execute("""
+            result = db.execute("""
                 INSERT INTO campaigns(name, subject, list_id, template_id, status, scheduled_at, email_html)
-                VALUES (%s,%s,%s,%s,%s,%s,%s)
-                """, values)
+                VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id
+                """, values).fetchone()
+        return result["id"]
     elif action == "step":
         template_id = int(required("template_id"))
         sequence_id = int(required("sequence_id"))

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Send newsletter · AutoSponder{% endblock %}
+{% block body %}
+<main class="gate">
+  <a href="{{ url_for('dashboard', section='campaigns') }}">Back to campaigns</a>
+  <h1>Send newsletter</h1>
+  <p><strong>{{ campaign.name }}</strong></p>
+  <p>Subject: {{ campaign.subject }}<br>Email list: {{ campaign.list_name }}</p>
+  {% if campaign.status == 'sent' %}
+    <p>This campaign has already been processed.</p>
+  {% elif not enabled %}
+    <p>Sending is disabled. Set <code>EMAIL_SENDING_ENABLED=true</code> in Railway to enable it.</p>
+  {% elif campaign.status == 'sending' or campaign.recipients %}
+    {% if campaign.status != 'sending' %}<p>{{ campaign.recipients }} subscribed {{ 'contact' if campaign.recipients == 1 else 'contacts' }} will receive this newsletter.</p>{% endif %}
+    <p class="muted">Keep this page open while sending. If you leave, you can return and continue with the remaining recipients.</p>
+    <form id="campaign-send" method="post">
+      <input type="hidden" name="csrf" value="{{ session.csrf }}">
+      <input type="hidden" name="start" value="{{ '0' if campaign.status == 'sending' else '1' }}">
+      <button type="submit">{{ 'Continue sending' if campaign.status == 'sending' else 'Confirm Send Now' }}</button>
+    </form>
+    <p id="campaign-send-result" role="status"></p>
+    <script src="{{ url_for('static', filename='campaign-send.js') }}" defer></script>
+  {% else %}
+    <p>This list has no subscribed contacts.</p>
+  {% endif %}
+</main>
+{% endblock %}
