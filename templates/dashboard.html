@@ -161,12 +161,15 @@
     <div class="fields">{{ list_select(forms.list_id if forms else none) }}{{ template_select(forms.template_id if forms else none, forms.id if forms else none) }}</div>
     <label>Schedule (UTC, optional)<input name="schedule" type="datetime-local" value="{{ forms.scheduled_at.strftime('%Y-%m-%dT%H:%M') if forms and forms.scheduled_at else '' }}"></label>
     <p class="muted">Leave the date blank to save a draft. Scheduled newsletters require a separate send run.</p>
-    <button>Save newsletter</button></form>
+    <div class="fields">
+      <button>Save newsletter</button>
+      <button type="submit" name="intent" value="send">Send Now</button>
+    </div></form>
   </section>
   <section class="card">
     <h2>Newsletters</h2>
     {% if rows %}<div class="table-scroll"><table><thead><tr><th>Name</th><th>Subject</th><th>Status</th><th>Scheduled (UTC)</th><th></th></tr></thead><tbody>
-    {% for row in rows %}<tr><td>{{ row.name }}</td><td>{{ row.subject }}</td><td><span class="pill">{{ row.status }}</span></td><td>{{ row.scheduled_at.strftime('%Y-%m-%d %H:%M') if row.scheduled_at else '—' }}</td><td>{% if row.status in ('draft','scheduled') %}<a href="{{ url_for('dashboard', section=section, edit=row.id) }}#edit">Edit<span class="sr-only"> {{ row.name }}</span></a>{% endif %}</td></tr>{% endfor %}
+    {% for row in rows %}<tr><td>{{ row.name }}</td><td>{{ row.subject }}</td><td><span class="pill">{{ row.status }}</span></td><td>{{ row.scheduled_at.strftime('%Y-%m-%d %H:%M') if row.scheduled_at else '—' }}</td><td>{% if row.status in ('draft','scheduled') %}<a href="{{ url_for('dashboard', section=section, edit=row.id) }}#edit">Edit<span class="sr-only"> {{ row.name }}</span></a> · {% endif %}{% if row.status != 'sent' %}<a href="{{ url_for('campaign_send', campaign_id=row.id) }}">{{ 'Send progress' if row.status == 'sending' else 'Send Now' }}<span class="sr-only"> {{ row.name }}</span></a>{% endif %}</td></tr>{% endfor %}
     </tbody></table></div>{% else %}<p class="muted">No newsletters yet.</p>{% endif %}
   </section>
   {% elif section == 'templates' %}

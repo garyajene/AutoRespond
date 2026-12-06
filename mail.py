@@ -37,8 +37,8 @@ def enqueue(db):
         """)
 
 
-def send_due(limit):
-    if os.getenv("EMAIL_SENDING_ENABLED") != "true":
+def sending_config():
+    if not sending_enabled():
         raise click.ClickException("Email sending is disabled.")
     sender = os.environ.get("SES_FROM_EMAIL")
     region = os.environ.get("AWS_REGION")
@@ -49,6 +49,15 @@ def send_due(limit):
     client = boto3.client("sesv2", region_name=region, config=Config(
         connect_timeout=5, read_timeout=15, retries={"total_max_attempts": 1},
     ))
+    return client, sender, base
+
+
+def sending_enabled():
+    return os.getenv("EMAIL_SENDING_ENABLED") == "true"
+
+
+def send_due(limit):
+    client, sender, base = sending_config()
     with connect() as db:
         if not db.execute("SELECT pg_try_advisory_lock(681270236) AS locked").fetchone()["locked"]:
             raise click.ClickException("A send run is already in progress.")
@@ -70,6 +79,52 @@ def send_due(limit):
                               AND h.status IN ('queued', 'sending'))
             """)
     click.echo(f"Processed {len(messages)} queued messages.")
+
+
+def send_campaign_batch(campaign_id, start=False):
+    client, sender, base = sending_config()
+    with connect() as db:
+        if not db.execute("SELECT pg_try_advisory_lock(681270236) AS locked").fetchone()["locked"]:
+            raise click.ClickException("A send is already in progress. Try again shortly.")
+        db.execute("SELECT pg_advisory_xact_lock_shared(%s)", (MEDIA_LOCK,))
+        campaign = db.execute("SELECT status FROM campaigns WHERE id=%s FOR UPDATE", (campaign_id,)).fetchone()
+        if campaign is None:
+            raise click.ClickException("Campaign not found.")
+        if campaign["status"] in ("draft", "scheduled") and start:
+            queued = db.execute("""
+                INSERT INTO email_history(contact_id, campaign_id, status, subject, html)
+                SELECT c.id, p.id, 'queued', p.subject, coalesce(p.email_html, t.html)
+                FROM campaigns p JOIN templates t ON t.id=p.template_id
+                JOIN memberships m ON m.list_id=p.list_id JOIN contacts c ON c.id=m.contact_id
+                WHERE p.id=%s AND c.status='subscribed'
+                ON CONFLICT DO NOTHING
+                """, (campaign_id,)).rowcount
+            if not queued:
+                raise click.ClickException("This list has no subscribed contacts.")
+            db.execute("UPDATE campaigns SET status='sending', scheduled_at=NULL WHERE id=%s", (campaign_id,))
+        elif campaign["status"] in ("draft", "scheduled"):
+            raise click.ClickException("Confirm Send Now to start this campaign.")
+        if campaign["status"] != "sent":
+            message = db.execute("""
+                SELECT h.*, p.list_id FROM email_history h JOIN campaigns p ON p.id=h.campaign_id
+                WHERE h.campaign_id=%s AND h.status='queued' ORDER BY h.id LIMIT 1
+                """, (campaign_id,)).fetchone()
+            db.commit()
+            if message:
+                send_one(db, client, sender, base, message)
+        counts = db.execute("""
+            SELECT count(*) FILTER (WHERE status='queued') AS remaining,
+                   count(*) FILTER (WHERE status='sending') AS uncertain,
+                   count(*) FILTER (WHERE status IN ('accepted','delivered','bounced','complained')) AS accepted,
+                   count(*) FILTER (WHERE status='failed') AS failed,
+                   count(*) FILTER (WHERE status='skipped') AS skipped
+            FROM email_history WHERE campaign_id=%s
+            """, (campaign_id,)).fetchone()
+        if not counts["remaining"] and not counts["uncertain"]:
+            db.execute("""
+                UPDATE campaigns SET status='sent', sent_at=now() WHERE id=%s AND status='sending'
+                """, (campaign_id,))
+    return counts
 
 
 def update_status(db, message_id, status, detail=None, ses_id=None):
