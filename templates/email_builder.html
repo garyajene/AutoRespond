@@ -43,10 +43,19 @@
       <button type="button" class="quiet" data-email-add="video" draggable="true">Video</button>
       <button type="button" class="quiet" data-email-add="divider" draggable="true">Divider</button>
     </aside>
-    <iframe id="builder-canvas" title="Email canvas" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>
+    <div class="email-compose">
+      <div class="email-text-toolbar" role="group" aria-label="Text editing">
+        <button type="button" class="quiet email-bold" data-text-command="bold" aria-label="Bold" aria-pressed="false" disabled>B</button>
+        <button type="button" class="quiet email-italic" data-text-command="italic" aria-label="Italic" aria-pressed="false" disabled>I</button>
+        <button type="button" class="quiet email-underline" data-text-command="underline" aria-label="Underline" aria-pressed="false" disabled>U</button>
+        <button type="button" class="quiet" id="email-text-link-button" aria-label="Link selected text" aria-haspopup="dialog" disabled>Link</button>
+        <button type="button" class="quiet email-block-grip" id="email-drag-text" draggable="true" disabled>Drag to move</button>
+      </div>
+      <iframe id="builder-canvas" title="Email canvas" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>
+    </div>
     <aside class="email-inspector" aria-labelledby="email-inspector-title">
       <h3 id="email-inspector-title">Edit block</h3>
-      <p id="email-selection-hint" class="muted">Select something in the email to edit it.</p>
+      <p id="email-selection-hint" class="muted">Click text in the email to type, or select an image or button to change its settings.</p>
       <form id="email-block-form" hidden>
         <fieldset class="email-alignment" id="email-alignment">
           <legend>Alignment</legend>
@@ -56,14 +65,6 @@
             <button type="button" class="quiet" data-align="right" aria-pressed="false">Right</button>
           </div>
         </fieldset>
-        <div id="email-rich-text" hidden>
-          <div class="email-text-toolbar">
-            <span>Text</span>
-            <button type="button" class="quiet" id="email-text-link-button" aria-label="Link selected text" aria-haspopup="dialog">Link</button>
-          </div>
-          <iframe id="email-rich-frame" title="Edit paragraph" sandbox="allow-same-origin" referrerpolicy="no-referrer"
-            srcdoc='<!doctype html><html lang="en"><head><meta charset="utf-8"><style>body{margin:0;padding:.6rem;min-height:4.5rem;font:16px/1.45 system-ui,sans-serif;overflow-wrap:anywhere;white-space:pre-wrap}body:focus{outline:none}a{color:#145f9a;text-decoration:underline}</style></head><body contenteditable="true" role="textbox" aria-label="Text" aria-multiline="true"></body></html>'></iframe>
-        </div>
         <div id="email-block-fields"></div>
         <fieldset class="email-formatting" id="email-formatting" hidden>
           <legend>Text formatting</legend>
@@ -83,12 +84,11 @@
     </aside>
   </div>
   <dialog id="email-link-dialog" aria-labelledby="email-link-title">
-    <h2 id="email-link-title">Link</h2>
+    <h2 id="email-link-title" class="sr-only">Link</h2>
     <form id="email-link-form" method="dialog">
-      <p id="email-link-selection" class="muted"></p>
-      <label>Link URL<input id="email-link-url" placeholder="https://example.com" required autofocus></label>
+      <label><span class="sr-only">Link URL</span><input id="email-link-url" placeholder="Paste a link" required autofocus></label>
       <div class="builder-toolbar">
-        <button type="submit">OK</button>
+        <button type="submit">Apply</button>
         <button type="button" class="quiet" id="email-unlink" hidden>Remove link</button>
         <button type="button" class="quiet" id="email-link-cancel">Cancel</button>
       </div>

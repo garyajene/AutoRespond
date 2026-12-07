@@ -13,14 +13,16 @@ const alignmentButtons = alignment.querySelectorAll("[data-align]");
 const textContainers = "h1,h2,h3,h4,h5,h6,p,li,div,td,th,blockquote,pre";
 const fields = find("email-block-fields");
 const formatFields = find("email-format-fields");
-const richText = find("email-rich-text");
-const richFrame = find("email-rich-frame");
+const linkButton = find("email-text-link-button");
+const textCommands = [...builder.querySelectorAll("[data-text-command]")];
+const textGrip = find("email-drag-text");
 const linkDialog = find("email-link-dialog");
 const linkUrl = find("email-link-url");
 const inlineTags = "a,abbr,b,bdi,bdo,br,cite,code,del,em,font,i,ins,kbd,mark,q,s,samp,small,span,strike,strong,sub,sup,time,u,var,wbr";
 const inlineOptions = {
     ALLOWED_TAGS: inlineTags.split(","),
     ADD_ATTR: ["target"],
+    FORBID_ATTR: ["contenteditable", "tabindex"],
     RETURN_DOM_FRAGMENT: true,
 };
 const blockTags = new Map([["text", "p"], ["image", "img"], ["button", "p"], ["link", "p"], ["video", "p"], ["divider", "hr"]]);
@@ -57,8 +59,8 @@ let canvasScroll = 0;
 let liveStart;
 let liveTimer;
 let inspectorTextNodes = [];
-let richBlock;
 let linkSelection;
+let focusAfterRender;
 let uploading = false;
 let saving = false;
 const undo = [];
@@ -134,6 +136,8 @@ function renderCanvas(refreshInspector = true) {
         html { min-height: 100% !important; }
         body { min-height: 55vh !important; }
         [${marker}] { cursor: grab !important; }
+        [${marker}][contenteditable="true"], [${marker}][contenteditable="true"] * { cursor: text !important; user-select: text !important; }
+        [${marker}][contenteditable="true"] { min-height: 1em; }
         img[${marker}]:not([src]) { width: 120px; }
         [${marker}]:hover { outline: 1px dashed #176985 !important; outline-offset: 2px; }
         [data-canvas-selected] { outline: 2px solid #176985 !important; outline-offset: 2px; }
@@ -158,8 +162,17 @@ function select(block, refreshInspector = true) {
     if (block !== selected) flushLiveHistory();
     selected = block;
     const doc = canvas.contentDocument;
-    doc?.querySelectorAll("[data-canvas-selected]").forEach(node => node.removeAttribute("data-canvas-selected"));
-    doc?.querySelector(`[${marker}="${visibleBlocks.indexOf(block)}"]`)?.setAttribute("data-canvas-selected", "");
+    const rendered = renderedSelection();
+    doc?.querySelectorAll("[data-canvas-selected]").forEach(node => {
+        if (node === rendered) return;
+        node.removeAttribute("data-canvas-selected");
+        node.removeAttribute("contenteditable");
+    });
+    if (rendered) {
+        rendered.setAttribute("data-canvas-selected", "");
+        if (isRichBlock(block)) rendered.contentEditable = "true";
+    }
+    updateTextToolbar();
     if (refreshInspector) renderInspector();
 }
 
@@ -206,7 +219,8 @@ function renderFormats() {
     const rendered = canvas.contentDocument?.querySelector(`[${marker}="${visibleBlocks.indexOf(selected)}"]`);
     const renderedTarget = rendered && formatTarget(rendered);
     const style = renderedTarget && canvas.contentWindow.getComputedStyle(renderedTarget);
-    textFormats.forEach(([label, property, options]) => {
+    const formats = isRichBlock(selected) ? textFormats.filter(([label]) => label === "Letter case") : textFormats;
+    formats.forEach(([label, property, options]) => {
         const input = document.createElement("select");
         input.name = property;
         input.append(new Option("Current", ""), ...options.map(([value, name]) => new Option(name, value)));
@@ -281,9 +295,7 @@ function alignBlock(value) {
 
 function renderInspector() {
     inspectorTextNodes = [];
-    richBlock = selected && isRichBlock(selected) ? selected : undefined;
-    richText.hidden = !richBlock;
-    mountRichText();
+    const richBlock = selected && isRichBlock(selected);
     fields.replaceChildren();
     formatFields.replaceChildren();
     blockForm.hidden = !selected;
@@ -425,13 +437,14 @@ function place(block, target, before) {
     else if (before) insertion.before(moved);
     else insertion.after(moved);
     selected = block;
+    if (isRichBlock(block)) focusAfterRender = block;
     commit();
 }
 
 function drag(event, value) {
     event.dataTransfer.clearData();
     event.dataTransfer.setData(dragType, value);
-    event.dataTransfer.effectAllowed = "copy";
+    event.dataTransfer.effectAllowed = value.startsWith("move:") ? "move" : "copy";
 }
 
 canvas.addEventListener("load", () => {
@@ -450,6 +463,19 @@ canvas.addEventListener("load", () => {
     }
     canvas.contentWindow.scrollTo(0, canvasScroll);
     select(selected, !blockForm.contains(document.activeElement) && !linkDialog.open);
+    if (focusAfterRender && focusAfterRender === selected) {
+        const editor = richEditor();
+        if (editor) {
+            editor.scrollIntoView({block: "nearest"});
+            editor.focus({preventScroll: true});
+            const range = doc.createRange();
+            range.selectNodeContents(editor);
+            const selection = doc.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+        }
+    }
+    focusAfterRender = undefined;
     doc.querySelectorAll("[" + marker + "]").forEach(item => {
         item.tabIndex = 0;
     });
@@ -459,22 +485,59 @@ canvas.addEventListener("load", () => {
         event.preventDefault();
         if (suppressClick) return;
         const block = blockAt(itemAt(event));
-        if (block) select(block);
+        if (block && block !== selected) {
+            select(block);
+            if (isRichBlock(block)) renderedSelection()?.focus();
+        }
     });
     doc.addEventListener("auxclick", (event) => event.preventDefault());
     doc.addEventListener("keydown", (event) => {
         const block = blockAt(itemAt(event));
+        if (richEditor()) {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+                event.preventDefault();
+                openLinkDialog();
+                return;
+            }
+            if (event.target.isContentEditable) return;
+        }
         if (block && ["Enter", " "].includes(event.key)) {
             event.preventDefault();
             select(block);
-            (fields.querySelector("input,textarea") || find("email-remove-block")).focus();
+            (richEditor() || fields.querySelector("input,textarea") || find("email-remove-block")).focus();
+        }
+    });
+    doc.addEventListener("selectionchange", updateTextToolbar);
+    doc.addEventListener("input", event => {
+        if (event.target === richEditor()) syncRichText();
+    });
+    doc.addEventListener("paste", event => {
+        if (!richEditor()?.contains(event.target)) return;
+        event.preventDefault();
+        const paste = doc.createElement("div");
+        event.clipboardData.getData("text/plain").split(/\r\n|\n|\r/).forEach((line, index) => {
+            if (index) paste.append(doc.createElement("br"));
+            paste.append(line);
+        });
+        doc.execCommand("insertHTML", false, paste.innerHTML);
+    });
+    doc.addEventListener("beforeinput", event => {
+        if (event.target === richEditor() && event.inputType === "insertParagraph") {
+            event.preventDefault();
+            doc.execCommand("insertLineBreak");
         }
     });
     doc.addEventListener("dragstart", event => event.preventDefault());
     doc.addEventListener("pointerdown", (event) => {
         suppressClick = false;
         const item = itemAt(event);
-        if (event.button !== 0 || event.pointerType === "touch" || !movable(blockAt(item))) return;
+        const block = blockAt(item);
+        if (event.button !== 0) return;
+        if (block && isRichBlock(block)) {
+            if (block !== selected) select(block);
+            return;
+        }
+        if (event.pointerType === "touch" || !movable(block)) return;
         event.preventDefault();
         pointerDrag = {item, x: event.clientX, y: event.clientY, moved: false};
         item.setPointerCapture(event.pointerId);
@@ -525,6 +588,9 @@ canvas.addEventListener("load", () => {
         const destination = blockAt(target);
         if (action === "add" && blockTags.has(id)) {
             setTimeout(() => place(createBlock(id), destination, before), 0);
+        } else if (action === "move" && movable(visibleBlocks[Number(id)])) {
+            const block = visibleBlocks[Number(id)];
+            setTimeout(() => place(block, destination, before), 0);
         }
     });
 });
@@ -622,21 +688,27 @@ function inlineContent(html) {
     return DOMPurify.sanitize(html, inlineOptions);
 }
 
-function mountRichText() {
-    const editor = richFrame.contentDocument?.body;
-    if (!editor?.isContentEditable || !richBlock) return;
-    editor.replaceChildren(inlineContent(richBlock.innerHTML));
+function richEditor() {
+    const rendered = renderedSelection();
+    return rendered?.isContentEditable ? rendered : undefined;
 }
 
 function syncRichText() {
-    const editor = richFrame.contentDocument.body;
-    if (!richBlock || selected !== richBlock) return;
-    const content = inlineContent(editor.innerHTML);
-    richBlock.replaceChildren(content);
-    const rendered = renderedSelection();
-    if (rendered) rendered.replaceChildren(inlineContent(richBlock.innerHTML));
-    else renderCanvas(false);
+    const editor = richEditor();
+    if (!editor) return;
+    selected.replaceChildren(inlineContent(editor.innerHTML));
     recordLiveEdit();
+}
+
+function updateTextToolbar() {
+    const editor = richEditor();
+    linkButton.disabled = !editor;
+    textGrip.disabled = !editor || !movable(selected);
+    for (const button of textCommands) {
+        button.disabled = !editor;
+        const pressed = editor && editor.ownerDocument.queryCommandState(button.dataset.textCommand);
+        button.setAttribute("aria-pressed", String(Boolean(pressed)));
+    }
 }
 
 function anchorAt(node) {
@@ -644,39 +716,47 @@ function anchorAt(node) {
 }
 
 function selectionForLink() {
-    const doc = richFrame.contentDocument;
-    const selection = doc.getSelection();
+    const editor = richEditor();
+    const selection = editor?.ownerDocument.getSelection();
     if (!selection?.rangeCount) return;
     const range = selection.getRangeAt(0);
-    if (!doc.body.contains(range.commonAncestorContainer)) return;
-    const links = [...doc.body.querySelectorAll("a")].filter(anchor => range.intersectsNode(anchor));
+    if (!editor.contains(range.commonAncestorContainer)) return;
+    const links = [...editor.querySelectorAll("a")].filter(anchor => range.intersectsNode(anchor));
     const current = anchorAt(range.startContainer);
     if (current && current === anchorAt(range.endContainer)) {
-        return {range: range.cloneRange(), anchor: current, text: current.textContent};
+        return {range: range.cloneRange(), anchor: current};
     }
     if (range.collapsed || !range.toString().trim()) return;
     if (links.length) {
         message("Select unlinked words, or click inside an existing link to edit it.");
         return;
     }
-    return {range: range.cloneRange(), text: range.toString()};
+    return {range: range.cloneRange()};
 }
 
 function openLinkDialog() {
-    if (!richBlock) return;
+    const editor = richEditor();
+    if (!editor) return;
     linkSelection = selectionForLink();
     if (!linkSelection) {
-        if (!richFrame.contentDocument.getSelection()?.toString().trim()) {
+        if (!editor.ownerDocument.getSelection()?.toString().trim()) {
             message("Highlight the words you want to link, or click inside an existing link.");
         }
-        richFrame.contentDocument.body.focus();
+        editor.focus();
         return;
     }
     linkUrl.setCustomValidity("");
     linkUrl.value = linkSelection.anchor?.getAttribute("href") || "";
-    find("email-link-selection").textContent = linkSelection.text;
     find("email-unlink").hidden = !linkSelection.anchor;
+    const frame = canvas.getBoundingClientRect();
+    const rect = linkSelection.range.getClientRects()[0] || editor.getBoundingClientRect();
     linkDialog.showModal();
+    const box = linkDialog.getBoundingClientRect();
+    const below = frame.top + rect.bottom + 8;
+    const above = frame.top + rect.top - box.height - 8;
+    const top = below + box.height <= window.innerHeight - 8 ? below : above;
+    linkDialog.style.left = Math.max(8, Math.min(frame.left + rect.left, window.innerWidth - box.width - 8)) + "px";
+    linkDialog.style.top = Math.max(8, Math.min(top, window.innerHeight - box.height - 8)) + "px";
     linkUrl.select();
 }
 
@@ -695,7 +775,8 @@ function liftBoundary(boundary, root) {
 }
 
 function wrapLink(range, url) {
-    const doc = richFrame.contentDocument;
+    const editor = richEditor();
+    const doc = editor.ownerDocument;
     const start = doc.createComment("");
     const end = doc.createComment("");
     const endRange = range.cloneRange();
@@ -703,8 +784,8 @@ function wrapLink(range, url) {
     endRange.insertNode(end);
     range.collapse(true);
     range.insertNode(start);
-    liftBoundary(end, doc.body);
-    liftBoundary(start, doc.body);
+    liftBoundary(end, editor);
+    liftBoundary(start, editor);
     range.setStartAfter(start);
     range.setEndBefore(end);
     const link = doc.createElement("a");
@@ -743,7 +824,21 @@ function finishLink(remove = false) {
     linkDialog.close();
 }
 
-find("email-text-link-button").addEventListener("click", openLinkDialog);
+linkButton.addEventListener("click", openLinkDialog);
+for (const button of [linkButton, ...textCommands]) {
+    button.addEventListener("mousedown", event => event.preventDefault());
+}
+for (const button of textCommands) {
+    button.addEventListener("click", () => {
+        const editor = richEditor();
+        if (!editor) return;
+        editor.focus();
+        editor.ownerDocument.execCommand(button.dataset.textCommand);
+        syncRichText();
+        updateTextToolbar();
+    });
+}
+textGrip.addEventListener("dragstart", event => drag(event, "move:" + visibleBlocks.indexOf(selected)));
 find("email-link-form").addEventListener("submit", event => {
     event.preventDefault();
     finishLink();
@@ -752,51 +847,15 @@ find("email-unlink").addEventListener("click", () => finishLink(true));
 find("email-link-cancel").addEventListener("click", () => linkDialog.close());
 linkUrl.addEventListener("input", () => linkUrl.setCustomValidity(""));
 linkDialog.addEventListener("close", () => {
-    if (!linkSelection) return;
-    const doc = richFrame.contentDocument;
-    doc.body.focus();
-    const selection = doc.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(linkSelection.range);
+    const editor = richEditor();
+    if (editor && linkSelection) {
+        editor.focus();
+        const selection = editor.ownerDocument.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(linkSelection.range);
+    }
     linkSelection = undefined;
 });
-
-const configuredRichDocuments = new WeakSet();
-function configureRichFrame() {
-    const doc = richFrame.contentDocument;
-    if (!doc?.body.isContentEditable || configuredRichDocuments.has(doc)) return;
-    configuredRichDocuments.add(doc);
-    mountRichText();
-    doc.addEventListener("input", syncRichText);
-    doc.addEventListener("click", event => {
-        if (event.target.closest("a")) event.preventDefault();
-    });
-    doc.addEventListener("auxclick", event => event.preventDefault());
-    doc.addEventListener("drop", event => event.preventDefault());
-    doc.addEventListener("paste", event => {
-        event.preventDefault();
-        const paste = doc.createElement("div");
-        event.clipboardData.getData("text/plain").split(/\r\n|\n|\r/).forEach((line, index) => {
-            if (index) paste.append(doc.createElement("br"));
-            paste.append(line);
-        });
-        doc.execCommand("insertHTML", false, paste.innerHTML);
-    });
-    doc.addEventListener("beforeinput", event => {
-        if (event.inputType === "insertParagraph") {
-            event.preventDefault();
-            doc.execCommand("insertLineBreak");
-        }
-    });
-    doc.addEventListener("keydown", event => {
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-            event.preventDefault();
-            openLinkDialog();
-        }
-    });
-}
-richFrame.addEventListener("load", configureRichFrame);
-configureRichFrame();
 
 blockForm.addEventListener("input", (event) => {
     // Image files and draft text links have their own handlers. Apply a typed image URL on change.
@@ -999,4 +1058,4 @@ window.addEventListener("pageshow", (event) => {
 renderCanvas();
 save.disabled = false;
 find("builder-source").disabled = false;
-message("Drag or click a block to add it. Select a block in the email to edit it.");
+message("Click text to type directly in the email. Highlight words to format or link them.");
