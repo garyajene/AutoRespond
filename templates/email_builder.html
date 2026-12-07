@@ -56,16 +56,19 @@
             <button type="button" class="quiet" data-align="right" aria-pressed="false">Right</button>
           </div>
         </fieldset>
+        <div id="email-rich-text" hidden>
+          <div class="email-text-toolbar">
+            <span>Text</span>
+            <button type="button" class="quiet" id="email-text-link-button" aria-label="Link selected text" aria-haspopup="dialog">Link</button>
+          </div>
+          <iframe id="email-rich-frame" title="Edit paragraph" sandbox="allow-same-origin" referrerpolicy="no-referrer"
+            srcdoc='<!doctype html><html lang="en"><head><meta charset="utf-8"><style>body{margin:0;padding:.6rem;min-height:4.5rem;font:16px/1.45 system-ui,sans-serif;overflow-wrap:anywhere;white-space:pre-wrap}body:focus{outline:none}a{color:#145f9a;text-decoration:underline}</style></head><body contenteditable="true" role="textbox" aria-label="Text" aria-multiline="true"></body></html>'></iframe>
+        </div>
         <div id="email-block-fields"></div>
         <fieldset class="email-formatting" id="email-formatting" hidden>
           <legend>Text formatting</legend>
           <div id="email-format-fields"></div>
         </fieldset>
-        <div id="email-text-link" hidden>
-          <p class="muted" id="email-link-selection">Highlight a word or phrase in the Text field.</p>
-          <label>New link URL<input id="email-text-link-url" placeholder="https://example.com"></label>
-          <button type="button" class="quiet" id="email-add-text-link">Link selected text</button>
-        </div>
         <div id="email-image-tools" hidden>
           <button type="button" class="quiet" id="builder-assets">Media Library</button>
           <label class="template-button" for="builder-upload">Upload image</label>
@@ -79,6 +82,18 @@
       </form>
     </aside>
   </div>
+  <dialog id="email-link-dialog" aria-labelledby="email-link-title">
+    <h2 id="email-link-title">Link</h2>
+    <form id="email-link-form" method="dialog">
+      <p id="email-link-selection" class="muted"></p>
+      <label>Link URL<input id="email-link-url" placeholder="https://example.com" required autofocus></label>
+      <div class="builder-toolbar">
+        <button type="submit">OK</button>
+        <button type="button" class="quiet" id="email-unlink" hidden>Remove link</button>
+        <button type="button" class="quiet" id="email-link-cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="builder-media-dialog" aria-labelledby="builder-media-title">
     <div class="split"><h2 id="builder-media-title">Media Library</h2><form method="dialog"><button class="quiet">Close</button></form></div>
     <div id="builder-media-items"></div>

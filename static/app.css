@@ -136,9 +136,14 @@ details form { margin-top: .8rem; }
 #email-format-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
 #email-format-fields select { min-width: 0; padding-inline: .35rem; }
 #email-format-fields input[type="color"] { min-height: 2.25rem; padding: .2rem; cursor: pointer; }
-#email-link-selection { margin: 0 0 .45rem; font-size: .85rem; overflow-wrap: anywhere; }
+#email-link-selection { margin: 0; overflow-wrap: anywhere; }
 #builder-preview-links { margin-top: .4rem; overflow-wrap: anywhere; }
-#email-text-link button { margin-top: .35rem; font-size: .82rem; }
+.email-text-toolbar { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .35rem; font-size: .89rem; font-weight: 600; }
+.email-text-toolbar button { font-size: .82rem; }
+#email-rich-frame { display: block; box-sizing: border-box; width: 100%; height: 8rem; border: 1px solid var(--line); border-radius: .45rem; background: white; }
+#email-rich-text:focus-within #email-rich-frame { border-color: #176985; outline: 1px solid #176985; }
+#email-link-dialog { width: min(26rem, 90vw); box-sizing: border-box; border: 1px solid var(--line); border-radius: .65rem; }
+#email-link-dialog::backdrop { background: rgb(15 29 45 / .58); }
 #email-image-tools:not([hidden]), .email-block-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin: .65rem 0; }
 .email-block-actions button, #email-image-tools button, #email-image-tools label { font-size: .82rem; }
 #builder-media-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: .65rem; margin-top: .7rem; }

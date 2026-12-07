@@ -13,8 +13,16 @@ const alignmentButtons = alignment.querySelectorAll("[data-align]");
 const textContainers = "h1,h2,h3,h4,h5,h6,p,li,div,td,th,blockquote,pre";
 const fields = find("email-block-fields");
 const formatFields = find("email-format-fields");
-const textLink = find("email-text-link");
-const textLinkUrl = find("email-text-link-url");
+const richText = find("email-rich-text");
+const richFrame = find("email-rich-frame");
+const linkDialog = find("email-link-dialog");
+const linkUrl = find("email-link-url");
+const inlineTags = "a,abbr,b,bdi,bdo,br,cite,code,del,em,font,i,ins,kbd,mark,q,s,samp,small,span,strike,strong,sub,sup,time,u,var,wbr";
+const inlineOptions = {
+    ALLOWED_TAGS: inlineTags.split(","),
+    ADD_ATTR: ["target"],
+    RETURN_DOM_FRAGMENT: true,
+};
 const blockTags = new Map([["text", "p"], ["image", "img"], ["button", "p"], ["link", "p"], ["video", "p"], ["divider", "hr"]]);
 const linkedBlocks = '[data-email-block="button"],[data-email-block="link"],[data-email-block="video"]';
 const textFormats = [
@@ -49,6 +57,7 @@ let canvasScroll = 0;
 let liveStart;
 let liveTimer;
 let inspectorTextNodes = [];
+let richBlock;
 let linkSelection;
 let uploading = false;
 let saving = false;
@@ -81,8 +90,17 @@ function blockLink(block) {
     return block.matches(linkedBlocks) ? block.querySelector("a") : block.closest("a");
 }
 
+function isRichBlock(block) {
+    if (!block.matches(textContainers) || block.matches(linkedBlocks) || block.closest("a")) return false;
+    if (!block.textContent.trim() && block.dataset.emailBlock !== "text") return false;
+    if (block.querySelector(`a[href="${unsubscribe}"]`) || block.innerHTML.includes("<!--")) return false;
+    if (block.children.length === 1 && block.firstElementChild.matches("a") &&
+        block.firstElementChild.style.background && block.textContent.trim() === block.firstElementChild.textContent.trim()) return false;
+    return !block.querySelector(`:not(${inlineTags})`);
+}
+
 function isBlock(block) {
-    if (block.matches("img,hr,a,[data-email-block]")) return true;
+    if (block.matches("img,hr,a,[data-email-block]") || isRichBlock(block)) return true;
     return [...block.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.data.trim());
 }
 
@@ -95,9 +113,15 @@ function renderCanvas(refreshInspector = true) {
     visibleBlocks = [];
     const version = ++frameVersion;
     copy.body.querySelectorAll("[" + marker + "]").forEach(node => node.removeAttribute(marker));
+    const richParents = new Set();
     [...copy.body.querySelectorAll(candidates)].forEach((node, index) => {
-        if (!isBlock(originals[index]) || originals[index].parentElement.closest(linkedBlocks)) return;
-        node.setAttribute(marker, String(visibleBlocks.push(originals[index]) - 1));
+        const block = originals[index];
+        if (!isBlock(block) || block.parentElement.closest(linkedBlocks)) return;
+        for (let parent = block.parentElement; parent; parent = parent.parentElement) {
+            if (richParents.has(parent)) return;
+        }
+        if (isRichBlock(block)) richParents.add(block);
+        node.setAttribute(marker, String(visibleBlocks.push(block) - 1));
     });
     const clean = DOMPurify.sanitize(copy.documentElement.outerHTML, {
         WHOLE_DOCUMENT: true,
@@ -257,28 +281,27 @@ function alignBlock(value) {
 
 function renderInspector() {
     inspectorTextNodes = [];
-    linkSelection = undefined;
-    showLinkSelection();
+    richBlock = selected && isRichBlock(selected) ? selected : undefined;
+    richText.hidden = !richBlock;
+    mountRichText();
     fields.replaceChildren();
     formatFields.replaceChildren();
-    textLinkUrl.value = "";
     blockForm.hidden = !selected;
     find("email-selection-hint").hidden = Boolean(selected);
     if (!selected) return;
     showAlignment();
     const image = selected.matches("img");
     const link = blockLink(selected);
-    const nodes = textNodes(selected);
-    if (!nodes.length && (selected.dataset.emailBlock === "text" || selected.matches(linkedBlocks))) {
+    const nodes = richBlock ? [] : textNodes(selected);
+    if (!richBlock && !nodes.length && (selected.dataset.emailBlock === "text" || selected.matches(linkedBlocks))) {
         const empty = email.createTextNode("");
         formatTarget(selected).append(empty);
         nodes.push(empty);
     }
     inspectorTextNodes = nodes;
     const formatting = find("email-formatting");
-    formatting.hidden = !nodes.length;
-    if (nodes.length) renderFormats();
-    textLink.hidden = !nodes.length || Boolean(link);
+    formatting.hidden = !nodes.length && !richBlock;
+    if (nodes.length || richBlock) renderFormats();
     nodes.forEach((node, index) => field(nodes.length === 1 ? "Text" : `Text ${index + 1}`, `text-${index}`, node.data, true));
     if (!image && link && link.getAttribute("href") !== unsubscribe) field(selected.dataset.emailBlock === "video" ? "Video URL" : "Link URL", "href", link.getAttribute("href") || "");
     if (image) {
@@ -426,7 +449,7 @@ canvas.addEventListener("load", () => {
         dropMarker = undefined;
     }
     canvas.contentWindow.scrollTo(0, canvasScroll);
-    select(selected, !blockForm.contains(document.activeElement) && !linkSelection);
+    select(selected, !blockForm.contains(document.activeElement) && !linkDialog.open);
     doc.querySelectorAll("[" + marker + "]").forEach(item => {
         item.tabIndex = 0;
     });
@@ -560,9 +583,7 @@ function updateField(input) {
         input.setCustomValidity(error);
         return;
     }
-    const doc = canvas.contentDocument;
-    const rendered = doc?.documentElement.dataset.canvasVersion === String(frameVersion)
-        && doc.querySelector(`[${marker}="${visibleBlocks.indexOf(selected)}"]`);
+    const rendered = renderedSelection();
     const value = input.value;
     if (input.name.startsWith("text-")) {
         const index = Number(input.name.slice(5));
@@ -591,40 +612,192 @@ function updateField(input) {
     recordLiveEdit();
 }
 
-function showLinkSelection() {
-    const hint = find("email-link-selection");
-    hint.textContent = linkSelection ? `Selected: “${linkSelection.text}”` : "Highlight a word or phrase in the Text field.";
-    find("email-add-text-link").disabled = !linkSelection;
+function renderedSelection() {
+    const doc = canvas.contentDocument;
+    return doc?.documentElement.dataset.canvasVersion === String(frameVersion)
+        && doc.querySelector(`[${marker}="${visibleBlocks.indexOf(selected)}"]`);
 }
 
-function rememberSelection(event) {
-    const input = event.target;
-    if (!input.matches("textarea") || !fields.contains(input)) return;
-    const {selectionStart: start, selectionEnd: end} = input;
-    const text = input.value.slice(start, end);
-    linkSelection = text.trim() ? {node: inspectorTextNodes[Number(input.name.slice(5))], start, end, text} : undefined;
-    showLinkSelection();
+function inlineContent(html) {
+    return DOMPurify.sanitize(html, inlineOptions);
 }
 
-find("email-add-text-link").addEventListener("click", () => {
-    const url = textLinkUrl.value.trim();
-    if (!linkSelection || !url || !validLink(url)) {
-        message("Enter a valid URL for the selected text.");
-        textLinkUrl.focus();
+function mountRichText() {
+    const editor = richFrame.contentDocument?.body;
+    if (!editor?.isContentEditable || !richBlock) return;
+    editor.replaceChildren(inlineContent(richBlock.innerHTML));
+}
+
+function syncRichText() {
+    const editor = richFrame.contentDocument.body;
+    if (!richBlock || selected !== richBlock) return;
+    const content = inlineContent(editor.innerHTML);
+    richBlock.replaceChildren(content);
+    const rendered = renderedSelection();
+    if (rendered) rendered.replaceChildren(inlineContent(richBlock.innerHTML));
+    else renderCanvas(false);
+    recordLiveEdit();
+}
+
+function anchorAt(node) {
+    return (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest("a");
+}
+
+function selectionForLink() {
+    const doc = richFrame.contentDocument;
+    const selection = doc.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!doc.body.contains(range.commonAncestorContainer)) return;
+    const links = [...doc.body.querySelectorAll("a")].filter(anchor => range.intersectsNode(anchor));
+    const current = anchorAt(range.startContainer);
+    if (current && current === anchorAt(range.endContainer)) {
+        return {range: range.cloneRange(), anchor: current, text: current.textContent};
+    }
+    if (range.collapsed || !range.toString().trim()) return;
+    if (links.length) {
+        message("Select unlinked words, or click inside an existing link to edit it.");
         return;
     }
-    const {node, start, end, text} = linkSelection;
-    const anchor = email.createElement("a");
-    anchor.setAttribute("href", url);
-    anchor.textContent = text;
-    node.replaceWith(node.data.slice(0, start), anchor, node.data.slice(end));
-    selected = anchor;
-    commit();
-    message("Link added. Click the linked word in the email to edit its URL.");
+    return {range: range.cloneRange(), text: range.toString()};
+}
+
+function openLinkDialog() {
+    if (!richBlock) return;
+    linkSelection = selectionForLink();
+    if (!linkSelection) {
+        if (!richFrame.contentDocument.getSelection()?.toString().trim()) {
+            message("Highlight the words you want to link, or click inside an existing link.");
+        }
+        richFrame.contentDocument.body.focus();
+        return;
+    }
+    linkUrl.setCustomValidity("");
+    linkUrl.value = linkSelection.anchor?.getAttribute("href") || "";
+    find("email-link-selection").textContent = linkSelection.text;
+    find("email-unlink").hidden = !linkSelection.anchor;
+    linkDialog.showModal();
+    linkUrl.select();
+}
+
+// Split inline ancestors at the selection boundaries so linking across styles
+// preserves their original scope and keeps the link inside the same paragraph.
+function liftBoundary(boundary, root) {
+    while (boundary.parentNode !== root) {
+        const parent = boundary.parentNode;
+        const suffix = parent.cloneNode(false);
+        suffix.removeAttribute("id");
+        while (boundary.nextSibling) suffix.append(boundary.nextSibling);
+        parent.after(boundary);
+        if (suffix.hasChildNodes()) boundary.after(suffix);
+        if (!parent.hasChildNodes()) parent.remove();
+    }
+}
+
+function wrapLink(range, url) {
+    const doc = richFrame.contentDocument;
+    const start = doc.createComment("");
+    const end = doc.createComment("");
+    const endRange = range.cloneRange();
+    endRange.collapse(false);
+    endRange.insertNode(end);
+    range.collapse(true);
+    range.insertNode(start);
+    liftBoundary(end, doc.body);
+    liftBoundary(start, doc.body);
+    range.setStartAfter(start);
+    range.setEndBefore(end);
+    const link = doc.createElement("a");
+    link.setAttribute("href", url);
+    link.append(range.extractContents());
+    range.insertNode(link);
+    start.remove();
+    end.remove();
+    range.selectNodeContents(link);
+}
+
+function finishLink(remove = false) {
+    const {range, anchor} = linkSelection;
+    const url = linkUrl.value.trim();
+    if (!remove && (!url || !validLink(url))) {
+        linkUrl.setCustomValidity("Enter a valid link URL.");
+        linkUrl.reportValidity();
+        return;
+    }
+    flushLiveHistory();
+    if (remove) {
+        const children = [...anchor.childNodes];
+        anchor.replaceWith(...children);
+        if (children.length) {
+            range.setStartBefore(children[0]);
+            range.setEndAfter(children.at(-1));
+        }
+    } else if (anchor) {
+        anchor.setAttribute("href", url);
+        range.selectNodeContents(anchor);
+    } else {
+        wrapLink(range, url);
+    }
+    syncRichText();
+    flushLiveHistory();
+    linkDialog.close();
+}
+
+find("email-text-link-button").addEventListener("click", openLinkDialog);
+find("email-link-form").addEventListener("submit", event => {
+    event.preventDefault();
+    finishLink();
 });
-fields.addEventListener("select", rememberSelection);
-fields.addEventListener("keyup", rememberSelection);
-fields.addEventListener("pointerup", rememberSelection);
+find("email-unlink").addEventListener("click", () => finishLink(true));
+find("email-link-cancel").addEventListener("click", () => linkDialog.close());
+linkUrl.addEventListener("input", () => linkUrl.setCustomValidity(""));
+linkDialog.addEventListener("close", () => {
+    if (!linkSelection) return;
+    const doc = richFrame.contentDocument;
+    doc.body.focus();
+    const selection = doc.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(linkSelection.range);
+    linkSelection = undefined;
+});
+
+const configuredRichDocuments = new WeakSet();
+function configureRichFrame() {
+    const doc = richFrame.contentDocument;
+    if (!doc?.body.isContentEditable || configuredRichDocuments.has(doc)) return;
+    configuredRichDocuments.add(doc);
+    mountRichText();
+    doc.addEventListener("input", syncRichText);
+    doc.addEventListener("click", event => {
+        if (event.target.closest("a")) event.preventDefault();
+    });
+    doc.addEventListener("auxclick", event => event.preventDefault());
+    doc.addEventListener("drop", event => event.preventDefault());
+    doc.addEventListener("paste", event => {
+        event.preventDefault();
+        const paste = doc.createElement("div");
+        event.clipboardData.getData("text/plain").split(/\r\n|\n|\r/).forEach((line, index) => {
+            if (index) paste.append(doc.createElement("br"));
+            paste.append(line);
+        });
+        doc.execCommand("insertHTML", false, paste.innerHTML);
+    });
+    doc.addEventListener("beforeinput", event => {
+        if (event.inputType === "insertParagraph") {
+            event.preventDefault();
+            doc.execCommand("insertLineBreak");
+        }
+    });
+    doc.addEventListener("keydown", event => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+            event.preventDefault();
+            openLinkDialog();
+        }
+    });
+}
+richFrame.addEventListener("load", configureRichFrame);
+configureRichFrame();
+
 blockForm.addEventListener("input", (event) => {
     // Image files and draft text links have their own handlers. Apply a typed image URL on change.
     if (event.target.name !== "src") updateField(event.target);
