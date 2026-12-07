@@ -136,6 +136,8 @@ details form { margin-top: .8rem; }
 #email-format-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
 #email-format-fields select { min-width: 0; padding-inline: .35rem; }
 #email-format-fields input[type="color"] { min-height: 2.25rem; padding: .2rem; cursor: pointer; }
+#email-link-selection { margin: 0 0 .45rem; font-size: .85rem; overflow-wrap: anywhere; }
+#builder-preview-links { margin-top: .4rem; overflow-wrap: anywhere; }
 #email-text-link button { margin-top: .35rem; font-size: .82rem; }
 #email-image-tools:not([hidden]), .email-block-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin: .65rem 0; }
 .email-block-actions button, #email-image-tools button, #email-image-tools label { font-size: .82rem; }
