@@ -43,10 +43,19 @@
       <button type="button" class="quiet" data-email-add="video" draggable="true">Video</button>
       <button type="button" class="quiet" data-email-add="divider" draggable="true">Divider</button>
     </aside>
-    <iframe id="builder-canvas" title="Email canvas" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>
+    <div class="email-compose">
+      <div class="email-text-toolbar" role="group" aria-label="Text editing">
+        <button type="button" class="quiet email-bold" data-text-command="bold" aria-label="Bold" aria-pressed="false" disabled>B</button>
+        <button type="button" class="quiet email-italic" data-text-command="italic" aria-label="Italic" aria-pressed="false" disabled>I</button>
+        <button type="button" class="quiet email-underline" data-text-command="underline" aria-label="Underline" aria-pressed="false" disabled>U</button>
+        <button type="button" class="quiet" id="email-text-link-button" aria-label="Link selected text" aria-haspopup="dialog" disabled>Link</button>
+        <button type="button" class="quiet email-block-grip" id="email-drag-text" draggable="true" disabled>Drag to move</button>
+      </div>
+      <iframe id="builder-canvas" title="Email canvas" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>
+    </div>
     <aside class="email-inspector" aria-labelledby="email-inspector-title">
       <h3 id="email-inspector-title">Edit block</h3>
-      <p id="email-selection-hint" class="muted">Select something in the email to edit it.</p>
+      <p id="email-selection-hint" class="muted">Click text in the email to type, or select an image or button to change its settings.</p>
       <form id="email-block-form" hidden>
         <fieldset class="email-alignment" id="email-alignment">
           <legend>Alignment</legend>
@@ -61,11 +70,6 @@
           <legend>Text formatting</legend>
           <div id="email-format-fields"></div>
         </fieldset>
-        <div id="email-text-link" hidden>
-          <p class="muted" id="email-link-selection">Highlight a word or phrase in the Text field.</p>
-          <label>New link URL<input id="email-text-link-url" placeholder="https://example.com"></label>
-          <button type="button" class="quiet" id="email-add-text-link">Link selected text</button>
-        </div>
         <div id="email-image-tools" hidden>
           <button type="button" class="quiet" id="builder-assets">Media Library</button>
           <label class="template-button" for="builder-upload">Upload image</label>
@@ -79,6 +83,17 @@
       </form>
     </aside>
   </div>
+  <dialog id="email-link-dialog" aria-labelledby="email-link-title">
+    <h2 id="email-link-title" class="sr-only">Link</h2>
+    <form id="email-link-form" method="dialog">
+      <label><span class="sr-only">Link URL</span><input id="email-link-url" placeholder="Paste a link" required autofocus></label>
+      <div class="builder-toolbar">
+        <button type="submit">Apply</button>
+        <button type="button" class="quiet" id="email-unlink" hidden>Remove link</button>
+        <button type="button" class="quiet" id="email-link-cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="builder-media-dialog" aria-labelledby="builder-media-title">
     <div class="split"><h2 id="builder-media-title">Media Library</h2><form method="dialog"><button class="quiet">Close</button></form></div>
     <div id="builder-media-items"></div>
