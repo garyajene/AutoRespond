@@ -8,6 +8,9 @@ const save = find("builder-save");
 const status = find("builder-status");
 const canvas = find("builder-canvas");
 const blockForm = find("email-block-form");
+const alignment = find("email-alignment");
+const alignmentButtons = alignment.querySelectorAll("[data-align]");
+const textContainers = "h1,h2,h3,h4,h5,h6,p,li,div,td,th,blockquote,pre";
 const fields = find("email-block-fields");
 const sourceDialog = find("builder-source-dialog");
 const sourceField = find("builder-source-html");
@@ -131,12 +134,57 @@ function movable(block) {
     return block && !block.matches("td,th,li");
 }
 
+function alignmentTarget(block) {
+    if (block.matches("img,hr")) return block;
+    return block.closest(textContainers);
+}
+
+function showAlignment() {
+    const target = alignmentTarget(selected);
+    let value;
+    if (target?.matches("img,hr")) {
+        const {marginLeft, marginRight} = target.style;
+        if (marginLeft === "auto") value = marginRight === "auto" ? "center" : "right";
+        else if (marginRight === "auto") value = "left";
+    } else {
+        const doc = canvas.contentDocument;
+        const item = doc?.querySelector(`[${marker}="${visibleBlocks.indexOf(selected)}"]`);
+        const container = item && alignmentTarget(item);
+        value = container && canvas.contentWindow.getComputedStyle(container).textAlign;
+        if (value === "start") value = "left";
+        if (value === "end") value = "right";
+    }
+    alignmentButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.align === value)));
+}
+
+function alignBlock(value) {
+    let target = alignmentTarget(selected);
+    if (!target) {
+        const inline = blockLink(selected) || selected;
+        target = email.createElement("div");
+        inline.before(target);
+        target.append(inline);
+    }
+    if (target.matches("img,hr")) {
+        target.removeAttribute("align");
+        target.style.cssFloat = "none";
+        target.style.display = "block";
+        target.style.marginLeft = value === "left" ? "0" : "auto";
+        target.style.marginRight = value === "right" ? "0" : "auto";
+    } else {
+        target.style.textAlign = value;
+        if (target.hasAttribute("align")) target.setAttribute("align", value);
+    }
+    commit();
+}
+
 function renderInspector() {
     blockEdited = false;
     fields.replaceChildren();
     blockForm.hidden = !selected;
     find("email-selection-hint").hidden = Boolean(selected);
     if (!selected) return;
+    showAlignment();
     const image = selected.matches("img");
     const link = blockLink(selected);
     const nodes = textNodes(selected);
@@ -354,6 +402,16 @@ function applyBlock() {
     commit();
     message("Block updated.");
 }
+
+alignmentButtons.forEach(button => button.addEventListener("click", () => {
+    try {
+        if (blockEdited) applyBlock();
+        alignBlock(button.dataset.align);
+        message("Alignment updated.");
+    } catch (error) {
+        message(error.message);
+    }
+}));
 
 blockForm.addEventListener("input", () => { blockEdited = true; });
 blockForm.addEventListener("submit", (event) => {

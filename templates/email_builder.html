@@ -43,6 +43,14 @@
       <h3 id="email-inspector-title">Edit block</h3>
       <p id="email-selection-hint" class="muted">Select something in the email to edit it.</p>
       <form id="email-block-form" hidden>
+        <fieldset class="email-alignment" id="email-alignment">
+          <legend>Alignment</legend>
+          <div>
+            <button type="button" class="quiet" data-align="left" aria-pressed="false">Left</button>
+            <button type="button" class="quiet" data-align="center" aria-pressed="false">Center</button>
+            <button type="button" class="quiet" data-align="right" aria-pressed="false">Right</button>
+          </div>
+        </fieldset>
         <div id="email-block-fields"></div>
         <div id="email-image-tools" hidden>
           <button type="button" class="quiet" id="builder-assets">Media Library</button>
