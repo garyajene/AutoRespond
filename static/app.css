@@ -126,13 +126,17 @@ details form { margin-top: .8rem; }
 .email-palette button { display: block; width: 100%; margin-top: .4rem; text-align: left; cursor: grab; }
 #builder-canvas { display: block; width: 100%; height: min(70vh, 760px); min-height: 380px; border: 1px solid var(--line); border-radius: .45rem; background: white; }
 #email-block-form[hidden] { display: none; }
-.email-alignment { min-width: 0; margin: 0; padding: 0; border: 0; }
-.email-alignment legend { margin-bottom: .35rem; font-weight: 600; font-size: .89rem; }
+.email-alignment, .email-formatting { min-width: 0; margin: 0; padding: 0; border: 0; }
+.email-alignment legend, .email-formatting legend { margin-bottom: .35rem; font-weight: 600; font-size: .89rem; }
 .email-alignment > div { display: flex; flex-wrap: wrap; gap: .35rem; }
 .email-alignment button { font-size: .82rem; }
 .email-alignment button[aria-pressed="true"] { background: #16465c; color: white; }
 #email-block-fields label { display: block; margin-bottom: .6rem; }
-#email-block-fields textarea { min-height: 4rem; resize: vertical; }
+#email-block-fields textarea { min-height: 6rem; resize: vertical; font: inherit; font-weight: 400; }
+#email-format-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+#email-format-fields select { min-width: 0; padding-inline: .35rem; }
+#email-format-fields input[type="color"] { min-height: 2.25rem; padding: .2rem; cursor: pointer; }
+#email-text-link button { margin-top: .35rem; font-size: .82rem; }
 #email-image-tools:not([hidden]), .email-block-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin: .65rem 0; }
 .email-block-actions button, #email-image-tools button, #email-image-tools label { font-size: .82rem; }
 #builder-media-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: .65rem; margin-top: .7rem; }
