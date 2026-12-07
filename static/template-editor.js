@@ -10,6 +10,10 @@ const csrf = form.elements.csrf.value;
 const original = htmlField.value;
 const preview = document.querySelector("#builder-preview");
 const previewRequest = document.querySelector("#preview-request");
+const sourceButton = document.querySelector("#builder-source");
+const sourceDialog = document.querySelector("#builder-source-dialog");
+const sourceField = document.querySelector("#builder-source-html");
+const sourceError = document.querySelector("#builder-source-error");
 const unsubscribe = "{{unsubscribe_url}}";
 const emptyEmail = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"></head>
@@ -29,6 +33,10 @@ function parseEmail(html) {
     });
 }
 
+function emailStyles(doc) {
+    return [...doc.querySelectorAll("head style")].map(node => node.textContent).join("\n");
+}
+
 function fileDrop(target, onFiles) {
     target.addEventListener("dragover", (event) => {
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
@@ -45,7 +53,6 @@ function fileDrop(target, onFiles) {
 function configureEditor() {
     const source = parseEmail(original || emptyEmail);
     const body = source.querySelector("body");
-    const headStyles = [...source.querySelectorAll("head style")].map(node => node.textContent).join("\n");
     const editor = grapesjs.init({
         container: "#builder-canvas",
         height: "min(72vh, 760px)",
@@ -55,7 +62,7 @@ function configureEditor() {
         cssIcons: new URL("./vendor/email-builder/font-awesome/css/font-awesome.min.css", import.meta.url).pathname,
         noticeOnUnload: false,
         components: body.innerHTML,
-        style: headStyles,
+        style: emailStyles(source),
         assetManager: {
             upload: false,
             uploadFile: (event) => uploadFiles([...(event.dataTransfer?.files || event.target.files)], false),
@@ -70,16 +77,24 @@ function configureEditor() {
         },
     });
 
-    const licenseNotice = original.match(/<!--\s*MIT License[\s\S]*?-->/)?.[0] || "";
+    let sourceHtml = original;
     let initialMarkup;
     let initialStyles;
     let uploading = false;
     let previewMode;
     const imageInput = document.querySelector("#builder-upload");
     const wrapper = editor.getWrapper();
-    wrapper.setAttributes(Object.fromEntries([...body.attributes].filter(attr => attr.name !== "style")
-        .map(attr => [attr.name, attr.value])));
-    if (body.getAttribute("style")) wrapper.setStyle(body.getAttribute("style"));
+    function setBodyAttributes(element) {
+        wrapper.setAttributes(Object.fromEntries([...element.attributes].filter(attr => attr.name !== "style")
+            .map(attr => [attr.name, attr.value])));
+        wrapper.setStyle(element.getAttribute("style") || {});
+    }
+    setBodyAttributes(body);
+
+    function rememberCanvas() {
+        initialMarkup = editor.getHtml();
+        initialStyles = editor.getCss();
+    }
 
     function addAsset(item) {
         return editor.AssetManager.add({src: item.url, name: item.filename, type: "image"});
@@ -131,10 +146,10 @@ function configureEditor() {
         panels.removeButton("options", "export-template");
         panels.removeButton("options", "gjs-open-import-template");
         editor.runCommand("open-blocks");
-        initialMarkup = editor.getHtml();
-        initialStyles = editor.getCss();
+        rememberCanvas();
         editor.clearDirtyCount();
         save.disabled = false;
+        sourceButton.disabled = false;
         message("Drag blocks into the email, double-click text to edit, or drop an image onto the canvas.");
         const connectCanvasDrop = () => {
             const canvas = editor.Canvas.getDocument();
@@ -210,7 +225,7 @@ function configureEditor() {
     });
 
     function renderEmail() {
-        if (original && editor.getHtml() === initialMarkup && editor.getCss() === initialStyles) return original;
+        if (sourceHtml && editor.getHtml() === initialMarkup && editor.getCss() === initialStyles) return sourceHtml;
         const inlined = editor.runCommand("gjs-get-inlined-html", {
             juiceOpts: {preserveMediaQueries: true, preserveFontFaces: true},
         });
@@ -238,14 +253,54 @@ function configureEditor() {
         const contents = renderedHead.innerHTML;
         renderedHead.innerHTML = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
         renderedHead.insertAdjacentHTML("beforeend", contents);
+        const licenseNotice = sourceHtml.match(/<!--\s*MIT License[\s\S]*?-->/)?.[0] || "";
         return "<!doctype html>\n" + licenseNotice + "\n" + doc.outerHTML;
     }
 
-    function output() {
-        const html = renderEmail();
+    function checkSize(html) {
         if (html.length > 500000) throw new Error("The email is too large. Upload images to the Media Library instead of pasting image data.");
         return html;
     }
+
+    function output() {
+        return checkSize(renderEmail());
+    }
+
+    sourceButton.addEventListener("click", () => {
+        try {
+            if (uploading || saving) return;
+            sourceField.value = output();
+            sourceError.hidden = true;
+            sourceDialog.showModal();
+        } catch (error) {
+            message(error.message);
+        }
+    });
+    document.querySelector("#builder-source-cancel").addEventListener("click", () => sourceDialog.close());
+    document.querySelector("#builder-source-form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        try {
+            const html = checkSize(sourceField.value);
+            if (!html.trim()) throw new Error("Enter the email HTML.");
+            if (html !== output()) {
+                const doc = parseEmail(html);
+                const newBody = doc.querySelector("body");
+                if (!newBody.innerHTML.trim()) throw new Error("The HTML must contain email content.");
+                editor.select(null);
+                editor.setComponents(newBody.innerHTML);
+                editor.setStyle(emailStyles(doc));
+                setBodyAttributes(newBody);
+                sourceHtml = html;
+                rememberCanvas();
+                editor.UndoManager.clear();
+                message("HTML applied. Choose Save template to keep your changes.");
+            }
+            sourceDialog.close();
+        } catch (error) {
+            sourceError.textContent = error.message;
+            sourceError.hidden = false;
+        }
+    });
 
     function openPreview(mode) {
         try {
