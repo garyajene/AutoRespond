@@ -36,6 +36,8 @@
       <button type="button" class="quiet" data-email-add="text" draggable="true">Text</button>
       <button type="button" class="quiet" data-email-add="image" draggable="true">Image</button>
       <button type="button" class="quiet" data-email-add="button" draggable="true">Button</button>
+      <button type="button" class="quiet" data-email-add="link" draggable="true">Link</button>
+      <button type="button" class="quiet" data-email-add="video" draggable="true">Video</button>
       <button type="button" class="quiet" data-email-add="divider" draggable="true">Divider</button>
     </aside>
     <iframe id="builder-canvas" title="Email canvas" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>
@@ -52,6 +54,14 @@
           </div>
         </fieldset>
         <div id="email-block-fields"></div>
+        <fieldset class="email-formatting" id="email-formatting" hidden>
+          <legend>Text formatting</legend>
+          <div id="email-format-fields"></div>
+        </fieldset>
+        <div id="email-text-link" hidden>
+          <label>New link URL<input id="email-text-link-url" placeholder="https://example.com"></label>
+          <button type="button" class="quiet" id="email-add-text-link">Link selected text</button>
+        </div>
         <div id="email-image-tools" hidden>
           <button type="button" class="quiet" id="builder-assets">Media Library</button>
           <label class="template-button" for="builder-upload">Upload image</label>

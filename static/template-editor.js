@@ -12,6 +12,17 @@ const alignment = find("email-alignment");
 const alignmentButtons = alignment.querySelectorAll("[data-align]");
 const textContainers = "h1,h2,h3,h4,h5,h6,p,li,div,td,th,blockquote,pre";
 const fields = find("email-block-fields");
+const formatFields = find("email-format-fields");
+const textLink = find("email-text-link");
+const textLinkUrl = find("email-text-link-url");
+const blockTags = new Map([["text", "p"], ["image", "img"], ["button", "p"], ["link", "p"], ["video", "p"], ["divider", "hr"]]);
+const linkedBlocks = '[data-email-block="button"],[data-email-block="link"],[data-email-block="video"]';
+const textFormats = [
+    ["Font weight", "fontWeight", [["normal", "Regular"], ["bold", "Bold"]]],
+    ["Font style", "fontStyle", [["normal", "Regular"], ["italic", "Italic"]]],
+    ["Underline", "textDecoration", [["none", "Off"], ["underline", "On"]]],
+    ["Letter case", "textTransform", [["none", "As typed"], ["uppercase", "UPPERCASE"], ["lowercase", "lowercase"], ["capitalize", "Capitalize Words"]]],
+];
 const sourceDialog = find("builder-source-dialog");
 const sourceField = find("builder-source-html");
 const preview = find("builder-preview");
@@ -33,6 +44,7 @@ let visibleBlocks = [];
 let frameVersion = 0;
 let canvasScroll = 0;
 let blockEdited = false;
+let activeTextField;
 let uploading = false;
 let saving = false;
 const undo = [];
@@ -51,7 +63,7 @@ function textNodes(block) {
     const walker = email.createTreeWalker(block, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
         const node = walker.currentNode;
-        if (!node.data.trim() || node.parentElement.closest("script,style")) continue;
+        if (!node.data.trim() || node.parentElement.closest("script,style,[data-video-icon]")) continue;
         const link = node.parentElement.closest("a");
         if (link && link !== blockLink(block)) continue;
         nodes.push(node);
@@ -60,7 +72,7 @@ function textNodes(block) {
 }
 
 function blockLink(block) {
-    return block.dataset.emailBlock === "button" ? block.querySelector("a") : block.closest("a");
+    return block.matches(linkedBlocks) ? block.querySelector("a") : block.closest("a");
 }
 
 function isBlock(block) {
@@ -78,7 +90,7 @@ function renderCanvas() {
     const version = ++frameVersion;
     copy.body.querySelectorAll("[" + marker + "]").forEach(node => node.removeAttribute(marker));
     [...copy.body.querySelectorAll(candidates)].forEach((node, index) => {
-        if (!isBlock(originals[index]) || originals[index].parentElement.closest('[data-email-block="button"]')) return;
+        if (!isBlock(originals[index]) || originals[index].parentElement.closest(linkedBlocks)) return;
         node.setAttribute(marker, String(visibleBlocks.push(originals[index]) - 1));
     });
     const clean = DOMPurify.sanitize(copy.documentElement.outerHTML, {
@@ -112,21 +124,78 @@ function renderCanvas() {
     renderInspector();
 }
 
-function select(block) {
+function select(block, refreshInspector = true) {
     selected = block;
     const doc = canvas.contentDocument;
     doc?.querySelectorAll("[data-canvas-selected]").forEach(node => node.removeAttribute("data-canvas-selected"));
     doc?.querySelector(`[${marker}="${visibleBlocks.indexOf(block)}"]`)?.setAttribute("data-canvas-selected", "");
-    renderInspector();
+    if (refreshInspector) renderInspector();
+}
+
+function labeledControl(container, label, control) {
+    const wrapper = document.createElement("label");
+    const caption = document.createElement("span");
+    caption.id = "email-field-label-" + control.name;
+    caption.textContent = label;
+    control.setAttribute("aria-labelledby", caption.id);
+    wrapper.append(caption, control);
+    container.append(wrapper);
 }
 
 function field(label, name, value, multiline = false) {
-    const wrapper = document.createElement("label");
     const input = document.createElement(multiline ? "textarea" : "input");
     input.name = name;
     input.value = value;
-    wrapper.append(label, input);
-    fields.append(wrapper);
+    labeledControl(fields, label, input);
+}
+
+function colorField(label, property, value) {
+    const input = document.createElement("input");
+    input.type = "color";
+    input.name = property;
+    input.value = colorHex(value);
+    input.defaultValue = input.value;
+    labeledControl(formatFields, label, input);
+}
+
+function colorHex(value) {
+    if (/^#[0-9a-f]{6}$/i.test(value)) return value;
+    if (/^#[0-9a-f]{3}$/i.test(value)) return "#" + [...value.slice(1)].map(digit => digit.repeat(2)).join("");
+    const rgb = value.match(/^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/);
+    return rgb ? "#" + rgb.slice(1).map(channel => Number(channel).toString(16).padStart(2, "0")).join("") : "#000000";
+}
+
+function formatTarget(block) {
+    return blockLink(block) || block;
+}
+
+function renderFormats() {
+    const target = formatTarget(selected);
+    const rendered = canvas.contentDocument?.querySelector(`[${marker}="${visibleBlocks.indexOf(selected)}"]`);
+    const renderedTarget = rendered && formatTarget(rendered);
+    const style = renderedTarget && canvas.contentWindow.getComputedStyle(renderedTarget);
+    textFormats.forEach(([label, property, options]) => {
+        const input = document.createElement("select");
+        input.name = property;
+        input.append(new Option("Current", ""), ...options.map(([value, name]) => new Option(name, value)));
+        if (options.some(([value]) => value === target.style[property])) input.value = target.style[property];
+        input.dataset.initial = input.value;
+        labeledControl(formatFields, label, input);
+    });
+    const size = document.createElement("input");
+    size.type = "number";
+    size.name = "fontSize";
+    size.min = 8;
+    size.max = 96;
+    size.placeholder = style?.fontSize || "px";
+    if (/^\d+px$/.test(target.style.fontSize)) size.value = parseInt(target.style.fontSize, 10);
+    size.defaultValue = size.value;
+    labeledControl(formatFields, "Font size (px)", size);
+    colorField("Text color", "color", style?.color || target.style.color);
+    if (target.matches("a") && (selected.matches('[data-email-block="button"],[data-email-block="video"]') ||
+        (style && style.backgroundColor !== "rgba(0, 0, 0, 0)") || target.style.backgroundColor)) {
+        colorField("Button color", "backgroundColor", style?.backgroundColor || target.style.backgroundColor);
+    }
 }
 
 function movable(block) {
@@ -180,7 +249,10 @@ function alignBlock(value) {
 
 function renderInspector() {
     blockEdited = false;
+    activeTextField = undefined;
     fields.replaceChildren();
+    formatFields.replaceChildren();
+    textLinkUrl.value = "";
     blockForm.hidden = !selected;
     find("email-selection-hint").hidden = Boolean(selected);
     if (!selected) return;
@@ -188,8 +260,17 @@ function renderInspector() {
     const image = selected.matches("img");
     const link = blockLink(selected);
     const nodes = textNodes(selected);
+    if (!nodes.length && (selected.dataset.emailBlock === "text" || selected.matches(linkedBlocks))) {
+        const empty = email.createTextNode("");
+        formatTarget(selected).append(empty);
+        nodes.push(empty);
+    }
+    const formatting = find("email-formatting");
+    formatting.hidden = !nodes.length;
+    if (nodes.length) renderFormats();
+    textLink.hidden = !nodes.length || Boolean(link);
     nodes.forEach((node, index) => field(nodes.length === 1 ? "Text" : `Text ${index + 1}`, `text-${index}`, node.data, true));
-    if (link && link.getAttribute("href") !== unsubscribe) field("Link URL", "href", link.getAttribute("href") || "");
+    if (link && link.getAttribute("href") !== unsubscribe) field(selected.dataset.emailBlock === "video" ? "Video URL" : "Link URL", "href", link.getAttribute("href") || "");
     if (image) {
         field("Image URL", "src", selected.getAttribute("src") || "");
         field("Image description", "alt", selected.getAttribute("alt") || "");
@@ -234,18 +315,27 @@ function commit() {
 }
 
 function createBlock(type) {
-    const block = email.createElement({text: "p", image: "img", button: "p", divider: "hr"}[type]);
+    const block = email.createElement(blockTags.get(type));
     block.dataset.emailBlock = type;
     if (type === "text") block.textContent = "Add your text here.";
     if (type === "image") {
         block.alt = "Add an image";
         block.style.cssText = "display:block;max-width:100%;height:auto;margin:16px 0;min-height:32px";
     }
-    if (type === "button") {
+    if (block.matches(linkedBlocks)) {
         const link = email.createElement("a");
         link.href = "#";
-        link.textContent = "Button text";
-        link.style.cssText = "display:inline-block;padding:12px 20px;background:#17617b;color:#fff;text-decoration:none;border-radius:6px";
+        if (type !== "link") {
+            link.style.cssText = "display:inline-block;padding:12px 20px;background-color:#17617b;color:#fff;text-decoration:none;border-radius:6px";
+        }
+        if (type === "video") {
+            const play = email.createElement("span");
+            play.setAttribute("aria-hidden", "true");
+            play.dataset.videoIcon = "";
+            play.textContent = "▶ ";
+            link.append(play);
+        }
+        link.append({button: "Button text", link: "Link text", video: "Watch video"}[type]);
         block.append(link);
     }
     return block;
@@ -293,7 +383,7 @@ canvas.addEventListener("load", () => {
         dropMarker = undefined;
     }
     canvas.contentWindow.scrollTo(0, canvasScroll);
-    select(selected);
+    select(selected, !blockEdited && !blockForm.contains(document.activeElement));
     doc.querySelectorAll("[" + marker + "]").forEach(item => {
         item.tabIndex = 0;
     });
@@ -367,7 +457,7 @@ canvas.addEventListener("load", () => {
         clearDrop();
         const [action, id] = value.split(":");
         const destination = blockAt(target);
-        if (action === "add" && ["text", "image", "button", "divider"].includes(id)) {
+        if (action === "add" && blockTags.has(id)) {
             setTimeout(() => place(createBlock(id), destination, before), 0);
         }
     });
@@ -382,19 +472,55 @@ function validLink(value) {
     return !value || /^(https?:\/\/|mailto:|tel:|#|\/(?!\/))/i.test(value);
 }
 
-function applyBlock() {
+function validVideoUrl(value) {
+    try {
+        return ["https:", "http:"].includes(new URL(value).protocol) && /^https?:\/\//i.test(value);
+    } catch {
+        return false;
+    }
+}
+
+function applyBlock(addLink = false) {
     const data = new FormData(blockForm);
     const href = data.get("href")?.trim();
     const src = data.get("src")?.trim();
-    if (href !== undefined && !validLink(href)) {
-        throw new Error("Enter a valid link URL.");
+    const size = formatFields.querySelector('[name="fontSize"]');
+    if (size && !size.validity.valid) throw new Error("Enter a font size between 8 and 96 pixels.");
+    const link = blockLink(selected);
+    const video = selected.dataset.emailBlock === "video";
+    if (href !== undefined && href !== link.getAttribute("href") &&
+        !(video ? validVideoUrl(href) : validLink(href))) {
+        throw new Error(video ? "Enter a video URL starting with https:// or http://." : "Enter a valid link URL.");
     }
     if (src !== undefined && src !== (selected.getAttribute("src") || "") &&
         !/^(https?:\/\/|\/(?!\/))/i.test(src)) {
         throw new Error("Enter an image URL or choose an image from the Media Library.");
     }
-    textNodes(selected).forEach((node, index) => { node.data = data.get(`text-${index}`); });
-    if (href !== undefined) blockLink(selected).setAttribute("href", href);
+    const nodes = textNodes(selected);
+    if (!nodes.length && data.has("text-0")) nodes.push(formatTarget(selected).lastChild);
+    if (addLink) {
+        const url = textLinkUrl.value.trim();
+        const input = activeTextField || fields.querySelector("textarea");
+        if (!url || !validLink(url)) throw new Error("Enter a valid URL in New link URL.");
+        if (!input || input.selectionStart === input.selectionEnd) throw new Error("Highlight the words you want to link in the Text field.");
+        const index = Number(input.name.split("-")[1]);
+        const text = input.value;
+        const anchor = email.createElement("a");
+        anchor.setAttribute("href", url);
+        anchor.textContent = text.slice(input.selectionStart, input.selectionEnd);
+        nodes[index].replaceWith(text.slice(0, input.selectionStart), anchor, text.slice(input.selectionEnd));
+        delete nodes[index];
+    }
+    nodes.forEach((node, index) => { node.data = data.get(`text-${index}`); });
+    if (href !== undefined && href !== link.getAttribute("href")) link.setAttribute("href", href);
+    const target = formatTarget(selected);
+    formatFields.querySelectorAll("select").forEach(input => {
+        if (input.value && input.value !== input.dataset.initial) target.style[input.name] = input.value;
+    });
+    formatFields.querySelectorAll('input[type="color"]').forEach(input => {
+        if (input.value !== input.defaultValue) target.style[input.name] = input.value;
+    });
+    if (size && size.value !== size.defaultValue) target.style.fontSize = size.value ? size.value + "px" : "";
     if (src !== undefined) {
         if (src) selected.setAttribute("src", src);
         selected.alt = data.get("alt");
@@ -413,7 +539,19 @@ alignmentButtons.forEach(button => button.addEventListener("click", () => {
     }
 }));
 
-blockForm.addEventListener("input", () => { blockEdited = true; });
+fields.addEventListener("focusin", (event) => {
+    if (event.target.matches("textarea")) activeTextField = event.target;
+});
+find("email-add-text-link").addEventListener("click", () => {
+    try {
+        applyBlock(true);
+    } catch (error) {
+        message(error.message);
+    }
+});
+blockForm.addEventListener("input", (event) => {
+    if (event.target !== textLinkUrl) blockEdited = true;
+});
 blockForm.addEventListener("submit", (event) => {
     event.preventDefault();
     try {
@@ -500,6 +638,9 @@ function output() {
     if (html.length > 500000) throw new Error("The email is too large. Use the Media Library for images.");
     if (!email.body.textContent.trim() && !email.body.querySelector("img,hr")) {
         throw new Error("Add content before saving or previewing the email.");
+    }
+    if ([...email.querySelectorAll('[data-email-block="video"] a')].some(link => !validVideoUrl(link.getAttribute("href")))) {
+        throw new Error("Enter a Video URL for each Video block.");
     }
     return html;
 }
