@@ -30,6 +30,7 @@
     <button type="button" class="quiet" id="builder-undo">Undo</button>
     <button type="button" class="quiet" id="builder-redo">Redo</button>
     <button type="button" class="quiet" id="builder-link">Edit link</button>
+    <button type="button" class="quiet" id="builder-source" disabled>HTML source</button>
     <button type="button" class="quiet" id="builder-assets">Media Library</button>
     <label class="template-button" for="builder-upload">Upload image</label>
     <input id="builder-upload" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple>
@@ -38,6 +39,17 @@
   </div>
   <p id="builder-status" class="muted" role="status" aria-live="polite">Loading editor…</p>
   <div id="builder-canvas"></div>
+  <dialog id="builder-source-dialog" aria-labelledby="builder-source-title">
+    <h2 id="builder-source-title">HTML source</h2>
+    <form method="dialog" id="builder-source-form">
+      <label>Email HTML<textarea id="builder-source-html" rows="16" spellcheck="false" required></textarea></label>
+      <p id="builder-source-error" role="alert" hidden></p>
+      <div class="builder-toolbar">
+        <button type="submit">Apply HTML</button>
+        <button type="button" class="quiet" id="builder-source-cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="builder-preview" aria-labelledby="builder-preview-name">
     <div class="split"><h2 id="builder-preview-name">Email preview</h2><form method="dialog"><button class="quiet">Close</button></form></div>
     <iframe name="builder-preview-frame" sandbox referrerpolicy="no-referrer" title="Finished email preview"></iframe>
