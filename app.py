@@ -476,7 +476,7 @@ def manage(section, action):
                 return {"redirect": destination} if builder_save else redirect(destination)
             flash("Template saved.")
             if builder_save:
-                return {"redirect": url_for("dashboard", section="templates")}
+                return {"redirect": url_for("dashboard", section="templates", edit=message)}
         elif section == "campaigns":
             if review_send:
                 return redirect(url_for("campaign_send", campaign_id=message))

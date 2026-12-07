@@ -27,6 +27,9 @@ const sourceDialog = find("builder-source-dialog");
 const sourceField = find("builder-source-html");
 const preview = find("builder-preview");
 const previewRequest = find("preview-request");
+const previewFrame = preview.querySelector("iframe");
+const savedPreview = find("saved-preview");
+const savedHtml = htmlField.value;
 const mediaDialog = find("builder-media-dialog");
 const mediaItems = find("builder-media-items");
 const api = builder.dataset.mediaApi;
@@ -43,8 +46,10 @@ let selected;
 let visibleBlocks = [];
 let frameVersion = 0;
 let canvasScroll = 0;
-let blockEdited = false;
-let activeTextField;
+let liveStart;
+let liveTimer;
+let inspectorTextNodes = [];
+let linkSelection;
 let uploading = false;
 let saving = false;
 const undo = [];
@@ -60,12 +65,13 @@ function message(value) {
 
 function textNodes(block) {
     const nodes = [];
-    const walker = email.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const ownerLink = blockLink(block);
+    const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
         const node = walker.currentNode;
         if (!node.data.trim() || node.parentElement.closest("script,style,[data-video-icon]")) continue;
         const link = node.parentElement.closest("a");
-        if (link && link !== blockLink(block)) continue;
+        if (link && link !== ownerLink) continue;
         nodes.push(node);
     }
     return nodes;
@@ -80,7 +86,7 @@ function isBlock(block) {
     return [...block.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.data.trim());
 }
 
-function renderCanvas() {
+function renderCanvas(refreshInspector = true) {
     if (canvas.contentDocument?.documentElement.dataset.canvasVersion === String(frameVersion)) {
         canvasScroll = canvas.contentWindow.scrollY;
     }
@@ -121,10 +127,11 @@ function renderCanvas() {
         clean.querySelector("body").append(instruction);
     }
     canvas.srcdoc = "<!doctype html>" + clean.outerHTML;
-    renderInspector();
+    if (refreshInspector) renderInspector();
 }
 
 function select(block, refreshInspector = true) {
+    if (block !== selected) flushLiveHistory();
     selected = block;
     const doc = canvas.contentDocument;
     doc?.querySelectorAll("[data-canvas-selected]").forEach(node => node.removeAttribute("data-canvas-selected"));
@@ -146,6 +153,7 @@ function field(label, name, value, multiline = false) {
     const input = document.createElement(multiline ? "textarea" : "input");
     input.name = name;
     input.value = value;
+    input.defaultValue = value;
     labeledControl(fields, label, input);
 }
 
@@ -179,7 +187,7 @@ function renderFormats() {
         input.name = property;
         input.append(new Option("Current", ""), ...options.map(([value, name]) => new Option(name, value)));
         if (options.some(([value]) => value === target.style[property])) input.value = target.style[property];
-        input.dataset.initial = input.value;
+        input.dataset.originalStyle = target.style[property];
         labeledControl(formatFields, label, input);
     });
     const size = document.createElement("input");
@@ -248,8 +256,9 @@ function alignBlock(value) {
 }
 
 function renderInspector() {
-    blockEdited = false;
-    activeTextField = undefined;
+    inspectorTextNodes = [];
+    linkSelection = undefined;
+    showLinkSelection();
     fields.replaceChildren();
     formatFields.replaceChildren();
     textLinkUrl.value = "";
@@ -265,24 +274,26 @@ function renderInspector() {
         formatTarget(selected).append(empty);
         nodes.push(empty);
     }
+    inspectorTextNodes = nodes;
     const formatting = find("email-formatting");
     formatting.hidden = !nodes.length;
     if (nodes.length) renderFormats();
     textLink.hidden = !nodes.length || Boolean(link);
     nodes.forEach((node, index) => field(nodes.length === 1 ? "Text" : `Text ${index + 1}`, `text-${index}`, node.data, true));
-    if (link && link.getAttribute("href") !== unsubscribe) field(selected.dataset.emailBlock === "video" ? "Video URL" : "Link URL", "href", link.getAttribute("href") || "");
+    if (!image && link && link.getAttribute("href") !== unsubscribe) field(selected.dataset.emailBlock === "video" ? "Video URL" : "Link URL", "href", link.getAttribute("href") || "");
     if (image) {
         field("Image URL", "src", selected.getAttribute("src") || "");
         field("Image description", "alt", selected.getAttribute("alt") || "");
+        if (link?.getAttribute("href") !== unsubscribe) field("Image link URL (optional)", "href", link?.getAttribute("href") || "");
     }
     find("email-image-tools").hidden = !image;
-    find("email-block-apply").hidden = !fields.childElementCount;
-    find("email-move-up").disabled = !movable(selected) || !selected.previousElementSibling;
-    find("email-move-down").disabled = !movable(selected) || !selected.nextElementSibling;
+    find("email-move-up").disabled = !movable(selected) || !movementNode(selected).previousElementSibling;
+    find("email-move-down").disabled = !movable(selected) || !movementNode(selected).nextElementSibling;
     find("email-remove-block").disabled = selected.matches("td,th");
 }
 
 function record(nextHtml) {
+    flushLiveHistory();
     if (nextHtml !== html) {
         undo.push(html);
         if (undo.length > 50) undo.shift();
@@ -294,7 +305,7 @@ function record(nextHtml) {
 }
 
 function updateHistory() {
-    find("builder-undo").disabled = !undo.length;
+    find("builder-undo").disabled = !undo.length && liveStart === undefined;
     find("builder-redo").disabled = !redo.length;
 }
 
@@ -306,12 +317,38 @@ function restore(value) {
     renderCanvas();
 }
 
-function commit() {
-    record([...email.childNodes].map(node => {
+function serializeEmail() {
+    return [...email.childNodes].map(node => {
         if (node.nodeType === Node.DOCUMENT_TYPE_NODE) return new XMLSerializer().serializeToString(node);
         if (node.nodeType === Node.COMMENT_NODE) return "<!--" + node.data + "-->";
         return node.outerHTML;
-    }).join("\n"));
+    }).join("\n");
+}
+
+function commit() {
+    record(serializeEmail());
+}
+
+function recordLiveEdit() {
+    const next = serializeEmail();
+    if (next === html) return;
+    liveStart ??= html;
+    html = next;
+    redo.length = 0;
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(flushLiveHistory, 500);
+    updateHistory();
+}
+
+function flushLiveHistory() {
+    clearTimeout(liveTimer);
+    if (liveStart === undefined) return;
+    if (liveStart !== html) {
+        undo.push(liveStart);
+        if (undo.length > 50) undo.shift();
+    }
+    liveStart = undefined;
+    updateHistory();
 }
 
 function createBlock(type) {
@@ -352,12 +389,18 @@ function insertionTarget(block) {
     return block;
 }
 
+function movementNode(block) {
+    const link = block.matches("img") && block.closest("a");
+    return link && link.childElementCount === 1 && link.firstElementChild === block && !link.textContent.trim() ? link : block;
+}
+
 function place(block, target, before) {
     const insertion = insertionTarget(target);
-    if (block.contains(insertion)) return;
-    if (insertion.matches("body,td,th")) insertion.append(block);
-    else if (before) insertion.before(block);
-    else insertion.after(block);
+    const moved = movementNode(block);
+    if (moved.contains(insertion)) return;
+    if (insertion.matches("body,td,th")) insertion.append(moved);
+    else if (before) insertion.before(moved);
+    else insertion.after(moved);
     selected = block;
     commit();
 }
@@ -383,7 +426,7 @@ canvas.addEventListener("load", () => {
         dropMarker = undefined;
     }
     canvas.contentWindow.scrollTo(0, canvasScroll);
-    select(selected, !blockEdited && !blockForm.contains(document.activeElement));
+    select(selected, !blockForm.contains(document.activeElement) && !linkSelection);
     doc.querySelectorAll("[" + marker + "]").forEach(item => {
         item.tabIndex = 0;
     });
@@ -480,100 +523,139 @@ function validVideoUrl(value) {
     }
 }
 
-function applyBlock(addLink = false) {
-    const data = new FormData(blockForm);
-    const href = data.get("href")?.trim();
-    const src = data.get("src")?.trim();
-    const size = formatFields.querySelector('[name="fontSize"]');
-    if (size && !size.validity.valid) throw new Error("Enter a font size between 8 and 96 pixels.");
-    const link = blockLink(selected);
-    const video = selected.dataset.emailBlock === "video";
-    if (href !== undefined && href !== link.getAttribute("href") &&
-        !(video ? validVideoUrl(href) : validLink(href))) {
-        throw new Error(video ? "Enter a video URL starting with https:// or http://." : "Enter a valid link URL.");
-    }
-    if (src !== undefined && src !== (selected.getAttribute("src") || "") &&
-        !/^(https?:\/\/|\/(?!\/))/i.test(src)) {
-        throw new Error("Enter an image URL or choose an image from the Media Library.");
-    }
-    const nodes = textNodes(selected);
-    if (!nodes.length && data.has("text-0")) nodes.push(formatTarget(selected).lastChild);
-    if (addLink) {
-        const url = textLinkUrl.value.trim();
-        const input = activeTextField || fields.querySelector("textarea");
-        if (!url || !validLink(url)) throw new Error("Enter a valid URL in New link URL.");
-        if (!input || input.selectionStart === input.selectionEnd) throw new Error("Highlight the words you want to link in the Text field.");
-        const index = Number(input.name.split("-")[1]);
-        const text = input.value;
-        const anchor = email.createElement("a");
+function updateLink(block, url) {
+    const link = blockLink(block);
+    if (link?.getAttribute("href") === unsubscribe) return;
+    if (link) {
+        if (url) link.setAttribute("href", url);
+        else if (block.matches("img") && movementNode(block) === link) link.replaceWith(block);
+        else link.removeAttribute("href");
+    } else if (url && block.matches("img")) {
+        const anchor = block.ownerDocument.createElement("a");
         anchor.setAttribute("href", url);
-        anchor.textContent = text.slice(input.selectionStart, input.selectionEnd);
-        nodes[index].replaceWith(text.slice(0, input.selectionStart), anchor, text.slice(input.selectionEnd));
-        delete nodes[index];
+        block.before(anchor);
+        anchor.append(block);
     }
-    nodes.forEach((node, index) => { node.data = data.get(`text-${index}`); });
-    if (href !== undefined && href !== link.getAttribute("href")) link.setAttribute("href", href);
-    const target = formatTarget(selected);
-    formatFields.querySelectorAll("select").forEach(input => {
-        if (input.value && input.value !== input.dataset.initial) target.style[input.name] = input.value;
-    });
-    formatFields.querySelectorAll('input[type="color"]').forEach(input => {
-        if (input.value !== input.defaultValue) target.style[input.name] = input.value;
-    });
-    if (size && size.value !== size.defaultValue) target.style.fontSize = size.value ? size.value + "px" : "";
-    if (src !== undefined) {
-        if (src) selected.setAttribute("src", src);
-        selected.alt = data.get("alt");
-    }
-    commit();
-    message("Block updated.");
 }
 
-alignmentButtons.forEach(button => button.addEventListener("click", () => {
-    try {
-        if (blockEdited) applyBlock();
-        alignBlock(button.dataset.align);
-        message("Alignment updated.");
-    } catch (error) {
-        message(error.message);
+function fieldError(input) {
+    const value = input.value.trim();
+    if (value === input.defaultValue) return "";
+    if (input.name === "fontSize" && !input.validity.valid) return "Enter a font size between 8 and 96 pixels.";
+    if (input.name === "href" && selected.dataset.emailBlock === "video" && !validVideoUrl(value)) {
+        return "Enter a video URL starting with https:// or http://.";
     }
+    if (input.name === "href" && !validLink(value)) return "Enter a valid link URL.";
+    if (input.name === "src" && value && !/^(https?:\/\/|\/(?!\/))/i.test(value)) {
+        return "Enter an image URL or choose an image from the Media Library.";
+    }
+    return "";
+}
+
+function updateField(input) {
+    if (!input.name || !selected) return;
+    input.setCustomValidity("");
+    const error = fieldError(input);
+    if (error) {
+        input.setCustomValidity(error);
+        return;
+    }
+    const doc = canvas.contentDocument;
+    const rendered = doc?.documentElement.dataset.canvasVersion === String(frameVersion)
+        && doc.querySelector(`[${marker}="${visibleBlocks.indexOf(selected)}"]`);
+    const value = input.value;
+    if (input.name.startsWith("text-")) {
+        const index = Number(input.name.slice(5));
+        const nodes = rendered ? textNodes(rendered) : [];
+        inspectorTextNodes[index].data = value;
+        if (nodes.length === inspectorTextNodes.length) nodes[index].data = value;
+        else renderCanvas(false);
+    } else if (input.name === "href") {
+        updateLink(selected, value.trim());
+        if (rendered) updateLink(rendered, value.trim());
+        else renderCanvas(false);
+    } else if (input.name === "src" || input.name === "alt") {
+        for (const image of [selected, rendered].filter(Boolean)) {
+            if (input.name === "src" && !value.trim()) image.removeAttribute("src");
+            else image.setAttribute(input.name, value.trim());
+        }
+        if (!rendered) renderCanvas(false);
+    } else {
+        const target = formatTarget(selected);
+        const property = input.name;
+        const style = property === "fontSize" && value ? value + "px" : value || input.dataset.originalStyle || "";
+        target.style[property] = style;
+        if (rendered) formatTarget(rendered).style[property] = style;
+        else renderCanvas(false);
+    }
+    recordLiveEdit();
+}
+
+function showLinkSelection() {
+    const hint = find("email-link-selection");
+    hint.textContent = linkSelection ? `Selected: “${linkSelection.text}”` : "Highlight a word or phrase in the Text field.";
+    find("email-add-text-link").disabled = !linkSelection;
+}
+
+function rememberSelection(event) {
+    const input = event.target;
+    if (!input.matches("textarea") || !fields.contains(input)) return;
+    const {selectionStart: start, selectionEnd: end} = input;
+    const text = input.value.slice(start, end);
+    linkSelection = text.trim() ? {node: inspectorTextNodes[Number(input.name.slice(5))], start, end, text} : undefined;
+    showLinkSelection();
+}
+
+find("email-add-text-link").addEventListener("click", () => {
+    const url = textLinkUrl.value.trim();
+    if (!linkSelection || !url || !validLink(url)) {
+        message("Enter a valid URL for the selected text.");
+        textLinkUrl.focus();
+        return;
+    }
+    const {node, start, end, text} = linkSelection;
+    const anchor = email.createElement("a");
+    anchor.setAttribute("href", url);
+    anchor.textContent = text;
+    node.replaceWith(node.data.slice(0, start), anchor, node.data.slice(end));
+    selected = anchor;
+    commit();
+    message("Link added. Click the linked word in the email to edit its URL.");
+});
+fields.addEventListener("select", rememberSelection);
+fields.addEventListener("keyup", rememberSelection);
+fields.addEventListener("pointerup", rememberSelection);
+blockForm.addEventListener("input", (event) => {
+    // Image files and draft text links have their own handlers. Apply a typed image URL on change.
+    if (event.target.name !== "src") updateField(event.target);
+});
+blockForm.addEventListener("change", (event) => {
+    if (event.target.name === "src") updateField(event.target);
+});
+blockForm.addEventListener("submit", (event) => event.preventDefault());
+alignmentButtons.forEach(button => button.addEventListener("click", () => {
+    alignBlock(button.dataset.align);
+    message("Alignment updated.");
 }));
 
-fields.addEventListener("focusin", (event) => {
-    if (event.target.matches("textarea")) activeTextField = event.target;
-});
-find("email-add-text-link").addEventListener("click", () => {
-    try {
-        applyBlock(true);
-    } catch (error) {
-        message(error.message);
-    }
-});
-blockForm.addEventListener("input", (event) => {
-    if (event.target !== textLinkUrl) blockEdited = true;
-});
-blockForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    try {
-        applyBlock();
-    } catch (error) {
-        message(error.message);
-    }
-});
 find("email-move-up").addEventListener("click", () => {
-    selected.previousElementSibling.before(selected);
+    const block = movementNode(selected);
+    block.previousElementSibling.before(block);
     commit();
 });
 find("email-move-down").addEventListener("click", () => {
-    selected.nextElementSibling.after(selected);
+    const block = movementNode(selected);
+    block.nextElementSibling.after(block);
     commit();
 });
 find("email-remove-block").addEventListener("click", () => {
-    selected.remove();
+    movementNode(selected).remove();
     selected = undefined;
     commit();
 });
 find("builder-undo").addEventListener("click", () => {
+    flushLiveHistory();
+    if (!undo.length) return;
     redo.push(html);
     restore(undo.pop());
 });
@@ -647,7 +729,6 @@ function output() {
 
 find("builder-source").addEventListener("click", () => {
     try {
-        if (blockEdited) applyBlock();
         sourceField.value = html;
         find("builder-source-error").hidden = true;
         sourceDialog.showModal();
@@ -674,25 +755,53 @@ find("builder-source-form").addEventListener("submit", (event) => {
     sourceDialog.close();
 });
 
-function openPreview(mobile) {
+function showPreviewLinks(value) {
+    const links = find("builder-preview-links");
+    const list = links.querySelector("ul");
+    list.replaceChildren();
+    links.open = false;
+    parse(value).querySelectorAll("a[href]").forEach(anchor => {
+        const href = anchor.getAttribute("href").trim();
+        if (!/^(https?:\/\/|mailto:|tel:)/i.test(href) || !validLink(href)) return;
+        const item = document.createElement("li");
+        const link = document.createElement("a");
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = `${anchor.textContent.trim() || anchor.querySelector("img")?.alt || "Linked image"} — ${href}`;
+        item.append(link);
+        list.append(item);
+    });
+    links.hidden = !list.childElementCount;
+}
+
+function openPreview(mobile, saved = false) {
     try {
-        if (blockEdited) applyBlock();
-        previewRequest.elements.html.value = output();
+        if (!saved && !blockForm.reportValidity()) return;
+        const value = saved ? savedHtml : output();
+        showPreviewLinks(value);
         preview.classList.toggle("mobile", mobile);
+        find("builder-preview-name").textContent = saved ? "Saved email preview" : "Email preview";
         preview.showModal();
-        previewRequest.requestSubmit();
+        if (saved) {
+            previewFrame.src = savedPreview.dataset.url;
+        } else {
+            previewRequest.elements.html.value = value;
+            previewRequest.requestSubmit();
+        }
     } catch (error) {
         message(error.message);
     }
 }
 find("desktop-preview").addEventListener("click", () => openPreview(false));
 find("mobile-preview").addEventListener("click", () => openPreview(true));
+savedPreview?.addEventListener("click", () => openPreview(false, true));
+preview.addEventListener("close", () => { previewFrame.src = "about:blank"; });
 
 form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (saving || uploading) return;
+    if (saving || uploading || !blockForm.reportValidity()) return;
     try {
-        if (blockEdited) applyBlock();
         htmlField.value = output();
         message("Saving email…");
         save.disabled = true;
