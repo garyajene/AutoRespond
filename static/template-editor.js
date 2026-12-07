@@ -1,354 +1,521 @@
 import {mediaRequest, uploadImage} from "./media-client.js";
 
-const builder = document.querySelector("#email-builder");
-const form = document.querySelector("#template-editor");
-const htmlField = document.querySelector("#template-html");
-const status = document.querySelector("#builder-status");
-const save = document.querySelector("#builder-save");
+const find = (id) => document.getElementById(id);
+const builder = find("email-builder");
+const form = find("template-editor");
+const htmlField = find("template-html");
+const save = find("builder-save");
+const status = find("builder-status");
+const canvas = find("builder-canvas");
+const blockForm = find("email-block-form");
+const fields = find("email-block-fields");
+const sourceDialog = find("builder-source-dialog");
+const sourceField = find("builder-source-html");
+const preview = find("builder-preview");
+const previewRequest = find("preview-request");
+const mediaDialog = find("builder-media-dialog");
+const mediaItems = find("builder-media-items");
 const api = builder.dataset.mediaApi;
 const csrf = form.elements.csrf.value;
-const original = htmlField.value;
-const preview = document.querySelector("#builder-preview");
-const previewRequest = document.querySelector("#preview-request");
-const sourceButton = document.querySelector("#builder-source");
-const sourceDialog = document.querySelector("#builder-source-dialog");
-const sourceField = document.querySelector("#builder-source-html");
-const sourceError = document.querySelector("#builder-source-error");
 const unsubscribe = "{{unsubscribe_url}}";
-const emptyEmail = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;background:#fff"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-<tr><td align="center" style="padding:24px"><h1>Your email heading</h1><p>Double-click to edit this text.</p></td></tr></table></body></html>`;
+const dragType = "application/x-autorespond-block";
+const marker = "data-autorespond-canvas-node";
+const candidates = "h1,h2,h3,h4,h5,h6,p,li,a,img,hr,div,span,td,th,blockquote,pre";
+const emptyEmail = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:24px;font:16px/1.5 Arial,sans-serif;color:#172436"></body></html>';
 
-function message(text) {
-    status.textContent = text;
+let html = htmlField.value || emptyEmail;
+let email = parse(html);
+let selected;
+let visibleBlocks = [];
+let frameVersion = 0;
+let canvasScroll = 0;
+let blockEdited = false;
+let uploading = false;
+let saving = false;
+const undo = [];
+const redo = [];
+
+function parse(value) {
+    return new DOMParser().parseFromString(value, "text/html");
 }
 
-function parseEmail(html) {
-    return DOMPurify.sanitize(html, {
+function message(value) {
+    status.textContent = value;
+}
+
+function textNodes(block) {
+    const nodes = [];
+    const walker = email.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!node.data.trim() || node.parentElement.closest("script,style")) continue;
+        const link = node.parentElement.closest("a");
+        if (link && link !== blockLink(block)) continue;
+        nodes.push(node);
+    }
+    return nodes;
+}
+
+function blockLink(block) {
+    return block.dataset.emailBlock === "button" ? block.querySelector("a") : block.closest("a");
+}
+
+function isBlock(block) {
+    if (block.matches("img,hr,a,[data-email-block]")) return true;
+    return [...block.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.data.trim());
+}
+
+function renderCanvas() {
+    if (canvas.contentDocument?.documentElement.dataset.canvasVersion === String(frameVersion)) {
+        canvasScroll = canvas.contentWindow.scrollY;
+    }
+    const copy = email.cloneNode(true);
+    const originals = [...email.body.querySelectorAll(candidates)];
+    visibleBlocks = [];
+    const version = ++frameVersion;
+    copy.body.querySelectorAll("[" + marker + "]").forEach(node => node.removeAttribute(marker));
+    [...copy.body.querySelectorAll(candidates)].forEach((node, index) => {
+        if (!isBlock(originals[index]) || originals[index].parentElement.closest('[data-email-block="button"]')) return;
+        node.setAttribute(marker, String(visibleBlocks.push(originals[index]) - 1));
+    });
+    const clean = DOMPurify.sanitize(copy.documentElement.outerHTML, {
         WHOLE_DOCUMENT: true,
         RETURN_DOM: true,
         USE_PROFILES: {html: true},
         FORBID_TAGS: ["base", "iframe", "object", "embed", "form", "link", "meta", "script"],
     });
+    const style = document.createElement("style");
+    style.textContent = `
+        html { min-height: 100% !important; }
+        body { min-height: 55vh !important; }
+        [${marker}] { cursor: grab !important; }
+        img[${marker}]:not([src]) { width: 120px; }
+        [${marker}]:hover { outline: 1px dashed #176985 !important; outline-offset: 2px; }
+        [data-canvas-selected] { outline: 2px solid #176985 !important; outline-offset: 2px; }
+        [data-drop-edge="before"] { box-shadow: 0 -4px #1883aa !important; }
+        [data-drop-edge="after"] { box-shadow: 0 4px #1883aa !important; }
+        .canvas-empty { margin: 2rem auto; padding: 2rem; max-width: 20rem; text-align: center;
+            color: #53627a; border: 2px dashed #bac9d8; border-radius: .5rem; font: 16px Arial, sans-serif; }
+    `;
+    clean.querySelector("head").append(style);
+    clean.setAttribute("data-canvas-version", String(version));
+    const instruction = document.createElement("p");
+    instruction.className = "canvas-empty";
+    instruction.textContent = "Drag a block here or click one to add it.";
+    if (!email.body.textContent.trim() && !email.body.querySelector("img,hr")) {
+        clean.querySelector("body").append(instruction);
+    }
+    canvas.srcdoc = "<!doctype html>" + clean.outerHTML;
+    renderInspector();
 }
 
-function emailStyles(doc) {
-    return [...doc.querySelectorAll("head style")].map(node => node.textContent).join("\n");
+function select(block) {
+    selected = block;
+    const doc = canvas.contentDocument;
+    doc?.querySelectorAll("[data-canvas-selected]").forEach(node => node.removeAttribute("data-canvas-selected"));
+    doc?.querySelector(`[${marker}="${visibleBlocks.indexOf(block)}"]`)?.setAttribute("data-canvas-selected", "");
+    renderInspector();
 }
 
-function fileDrop(target, onFiles) {
-    target.addEventListener("dragover", (event) => {
-        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
-    }, true);
-    target.addEventListener("drop", (event) => {
-        const files = [...event.dataTransfer.files];
-        if (!files.length) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        onFiles(files, event.target);
-    }, true);
+function field(label, name, value, multiline = false) {
+    const wrapper = document.createElement("label");
+    const input = document.createElement(multiline ? "textarea" : "input");
+    input.name = name;
+    input.value = value;
+    wrapper.append(label, input);
+    fields.append(wrapper);
 }
 
-function configureEditor() {
-    const source = parseEmail(original || emptyEmail);
-    const body = source.querySelector("body");
-    const editor = grapesjs.init({
-        container: "#builder-canvas",
-        height: "min(72vh, 760px)",
-        width: "100%",
-        storageManager: false,
-        telemetry: false,
-        cssIcons: new URL("./vendor/email-builder/font-awesome/css/font-awesome.min.css", import.meta.url).pathname,
-        noticeOnUnload: false,
-        components: body.innerHTML,
-        style: emailStyles(source),
-        assetManager: {
-            upload: false,
-            uploadFile: (event) => uploadFiles([...(event.dataTransfer?.files || event.target.files)], false),
-        },
-        plugins: ["grapesjs-preset-newsletter"],
-        pluginsOpts: {
-            "grapesjs-preset-newsletter": {
-                blocks: ["sect100", "sect50", "text", "text-sect", "image", "button", "link", "divider"],
-                useCustomTheme: false,
-                juiceOpts: {preserveMediaQueries: true, preserveFontFaces: true},
-            },
-        },
+function movable(block) {
+    // A cell is editable, but moving it as a content block would break its table.
+    return block && !block.matches("td,th,li");
+}
+
+function renderInspector() {
+    blockEdited = false;
+    fields.replaceChildren();
+    blockForm.hidden = !selected;
+    find("email-selection-hint").hidden = Boolean(selected);
+    if (!selected) return;
+    const image = selected.matches("img");
+    const link = blockLink(selected);
+    const nodes = textNodes(selected);
+    nodes.forEach((node, index) => field(nodes.length === 1 ? "Text" : `Text ${index + 1}`, `text-${index}`, node.data, true));
+    if (link && link.getAttribute("href") !== unsubscribe) field("Link URL", "href", link.getAttribute("href") || "");
+    if (image) {
+        field("Image URL", "src", selected.getAttribute("src") || "");
+        field("Image description", "alt", selected.getAttribute("alt") || "");
+    }
+    find("email-image-tools").hidden = !image;
+    find("email-block-apply").hidden = !fields.childElementCount;
+    find("email-move-up").disabled = !movable(selected) || !selected.previousElementSibling;
+    find("email-move-down").disabled = !movable(selected) || !selected.nextElementSibling;
+    find("email-remove-block").disabled = selected.matches("td,th");
+}
+
+function record(nextHtml) {
+    if (nextHtml !== html) {
+        undo.push(html);
+        if (undo.length > 50) undo.shift();
+        redo.length = 0;
+        html = nextHtml;
+    }
+    updateHistory();
+    renderCanvas();
+}
+
+function updateHistory() {
+    find("builder-undo").disabled = !undo.length;
+    find("builder-redo").disabled = !redo.length;
+}
+
+function restore(value) {
+    html = value;
+    email = parse(html);
+    selected = undefined;
+    updateHistory();
+    renderCanvas();
+}
+
+function commit() {
+    record([...email.childNodes].map(node => {
+        if (node.nodeType === Node.DOCUMENT_TYPE_NODE) return new XMLSerializer().serializeToString(node);
+        if (node.nodeType === Node.COMMENT_NODE) return "<!--" + node.data + "-->";
+        return node.outerHTML;
+    }).join("\n"));
+}
+
+function createBlock(type) {
+    const block = email.createElement({text: "p", image: "img", button: "p", divider: "hr"}[type]);
+    block.dataset.emailBlock = type;
+    if (type === "text") block.textContent = "Add your text here.";
+    if (type === "image") {
+        block.alt = "Add an image";
+        block.style.cssText = "display:block;max-width:100%;height:auto;margin:16px 0;min-height:32px";
+    }
+    if (type === "button") {
+        const link = email.createElement("a");
+        link.href = "#";
+        link.textContent = "Button text";
+        link.style.cssText = "display:inline-block;padding:12px 20px;background:#17617b;color:#fff;text-decoration:none;border-radius:6px";
+        block.append(link);
+    }
+    return block;
+}
+
+function insertionTarget(block) {
+    if (!block) return email.body;
+    const cell = block.closest("td,th");
+    if (cell === block) return cell;
+    const listItem = block.closest("li");
+    if (listItem) return listItem.closest("ul,ol");
+    // Insert at a flow-content boundary even when the pointer is over inline text.
+    while (block.parentElement.matches("a,b,strong,i,em,p,span,h1,h2,h3,h4,h5,h6,pre")) block = block.parentElement;
+    return block;
+}
+
+function place(block, target, before) {
+    const insertion = insertionTarget(target);
+    if (block.contains(insertion)) return;
+    if (insertion.matches("body,td,th")) insertion.append(block);
+    else if (before) insertion.before(block);
+    else insertion.after(block);
+    selected = block;
+    commit();
+}
+
+function drag(event, value) {
+    event.dataTransfer.clearData();
+    event.dataTransfer.setData(dragType, value);
+    event.dataTransfer.effectAllowed = "copy";
+}
+
+canvas.addEventListener("load", () => {
+    const doc = canvas.contentDocument;
+    if (doc?.documentElement.dataset.canvasVersion !== String(frameVersion)) return;
+    const itemAt = (event) => event.target.closest?.("[" + marker + "]");
+    const blockAt = (element) => visibleBlocks[Number(element?.getAttribute(marker))];
+    const edge = (event, item) => {
+        const bounds = item.getBoundingClientRect();
+        return event.clientY < bounds.top + bounds.height / 2 ? "before" : "after";
+    };
+    let dropMarker;
+    function clearDrop() {
+        dropMarker?.removeAttribute("data-drop-edge");
+        dropMarker = undefined;
+    }
+    canvas.contentWindow.scrollTo(0, canvasScroll);
+    select(selected);
+    doc.querySelectorAll("[" + marker + "]").forEach(item => {
+        item.tabIndex = 0;
     });
-
-    let sourceHtml = original;
-    let initialMarkup;
-    let initialStyles;
-    let uploading = false;
-    let previewMode;
-    const imageInput = document.querySelector("#builder-upload");
-    const wrapper = editor.getWrapper();
-    function setBodyAttributes(element) {
-        wrapper.setAttributes(Object.fromEntries([...element.attributes].filter(attr => attr.name !== "style")
-            .map(attr => [attr.name, attr.value])));
-        wrapper.setStyle(element.getAttribute("style") || {});
-    }
-    setBodyAttributes(body);
-
-    function rememberCanvas() {
-        initialMarkup = editor.getHtml();
-        initialStyles = editor.getCss();
-    }
-
-    function addAsset(item) {
-        return editor.AssetManager.add({src: item.url, name: item.filename, type: "image"});
-    }
-
-    function insertImage(item, target = editor.getSelected()) {
-        if (target?.is("image")) {
-            target.addAttributes({src: item.url, alt: item.filename});
-            return;
+    let pointerDrag;
+    let suppressClick = false;
+    doc.addEventListener("click", (event) => {
+        event.preventDefault();
+        if (suppressClick) return;
+        const block = blockAt(itemAt(event));
+        if (block) select(block);
+    });
+    doc.addEventListener("auxclick", (event) => event.preventDefault());
+    doc.addEventListener("keydown", (event) => {
+        const block = blockAt(itemAt(event));
+        if (block && ["Enter", " "].includes(event.key)) {
+            event.preventDefault();
+            select(block);
+            (fields.querySelector("input,textarea") || find("email-remove-block")).focus();
         }
-        const parent = target?.parent();
-        const insideTable = parent && /^(table|tbody|thead|tfoot|tr)$/i.test(parent.get("tagName"));
-        const component = {
-            type: "image", attributes: {src: item.url, alt: item.filename, width: "480"},
-            style: {display: "block", width: "100%", "max-width": "480px", height: "auto"},
-        };
-        const added = parent && !insideTable
-            ? parent.append(component, {at: target.index() + 1})
-            : wrapper.append(component);
-        if (added[0]) editor.select(added[0]);
-    }
-
-    async function uploadFiles(files, insert = true, target) {
-        if (!files.length || uploading || saving) return;
-        uploading = true;
-        save.disabled = true;
-        const selected = target || editor.getSelected();
-        let complete = 0;
-        const failures = [];
-        for (const file of files) {
-            message(`Uploading ${file.name}…`);
-            try {
-                const item = await uploadImage(api, csrf, file);
-                addAsset(item);
-                if (insert) insertImage(item, complete ? editor.getSelected() : selected);
-                complete++;
-            } catch (error) {
-                failures.push(`${file.name}: ${error.message}`);
-            }
+    });
+    doc.addEventListener("dragstart", event => event.preventDefault());
+    doc.addEventListener("pointerdown", (event) => {
+        suppressClick = false;
+        const item = itemAt(event);
+        if (event.button !== 0 || event.pointerType === "touch" || !movable(blockAt(item))) return;
+        event.preventDefault();
+        pointerDrag = {item, x: event.clientX, y: event.clientY, moved: false};
+        item.setPointerCapture(event.pointerId);
+    });
+    doc.addEventListener("pointermove", (event) => {
+        if (!pointerDrag) return;
+        const distance = Math.hypot(event.clientX - pointerDrag.x, event.clientY - pointerDrag.y);
+        if (!pointerDrag.moved && distance < 5) return;
+        pointerDrag.moved = true;
+        clearDrop();
+        dropMarker = doc.elementFromPoint(event.clientX, event.clientY)?.closest("[" + marker + "]");
+        if (dropMarker && dropMarker !== pointerDrag.item) {
+            dropMarker.setAttribute("data-drop-edge", edge(event, dropMarker));
         }
-        message([complete ? `Uploaded ${complete} image${complete === 1 ? "" : "s"}.` : "", ...failures].filter(Boolean).join(" "));
+    });
+    doc.addEventListener("pointerup", (event) => {
+        if (!pointerDrag) return;
+        const {item, moved} = pointerDrag;
+        const target = dropMarker;
+        pointerDrag = undefined;
+        clearDrop();
+        if (!moved) return;
+        suppressClick = true;
+        if (target && item !== target) place(blockAt(item), blockAt(target), edge(event, target) === "before");
+    });
+    doc.addEventListener("pointercancel", () => {
+        pointerDrag = undefined;
+        clearDrop();
+    });
+    doc.addEventListener("dragover", (event) => {
+        if (!event.dataTransfer.types.includes(dragType)) return;
+        event.preventDefault();
+        clearDrop();
+        dropMarker = itemAt(event);
+        if (dropMarker) dropMarker.setAttribute("data-drop-edge", edge(event, dropMarker));
+    });
+    doc.addEventListener("dragleave", (event) => {
+        if (!event.relatedTarget) clearDrop();
+    });
+    doc.addEventListener("dragend", clearDrop);
+    doc.addEventListener("drop", (event) => {
+        event.preventDefault();
+        const value = event.dataTransfer.getData(dragType);
+        const target = itemAt(event);
+        const before = target && edge(event, target) === "before";
+        clearDrop();
+        const [action, id] = value.split(":");
+        const destination = blockAt(target);
+        if (action === "add" && ["text", "image", "button", "divider"].includes(id)) {
+            setTimeout(() => place(createBlock(id), destination, before), 0);
+        }
+    });
+});
+
+builder.querySelectorAll("[data-email-add]").forEach(button => {
+    button.addEventListener("click", () => place(createBlock(button.dataset.emailAdd), selected, false));
+    button.addEventListener("dragstart", event => drag(event, "add:" + button.dataset.emailAdd));
+});
+
+function validLink(value) {
+    return !value || /^(https?:\/\/|mailto:|tel:|#|\/(?!\/))/i.test(value);
+}
+
+function applyBlock() {
+    const data = new FormData(blockForm);
+    const href = data.get("href")?.trim();
+    const src = data.get("src")?.trim();
+    if (href !== undefined && !validLink(href)) {
+        throw new Error("Enter a valid link URL.");
+    }
+    if (src !== undefined && src !== (selected.getAttribute("src") || "") &&
+        !/^(https?:\/\/|\/(?!\/))/i.test(src)) {
+        throw new Error("Enter an image URL or choose an image from the Media Library.");
+    }
+    textNodes(selected).forEach((node, index) => { node.data = data.get(`text-${index}`); });
+    if (href !== undefined) blockLink(selected).setAttribute("href", href);
+    if (src !== undefined) {
+        if (src) selected.setAttribute("src", src);
+        selected.alt = data.get("alt");
+    }
+    commit();
+    message("Block updated.");
+}
+
+blockForm.addEventListener("input", () => { blockEdited = true; });
+blockForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    try {
+        applyBlock();
+    } catch (error) {
+        message(error.message);
+    }
+});
+find("email-move-up").addEventListener("click", () => {
+    selected.previousElementSibling.before(selected);
+    commit();
+});
+find("email-move-down").addEventListener("click", () => {
+    selected.nextElementSibling.after(selected);
+    commit();
+});
+find("email-remove-block").addEventListener("click", () => {
+    selected.remove();
+    selected = undefined;
+    commit();
+});
+find("builder-undo").addEventListener("click", () => {
+    redo.push(html);
+    restore(undo.pop());
+});
+find("builder-redo").addEventListener("click", () => {
+    undo.push(html);
+    restore(redo.pop());
+});
+
+function setImage(block, image) {
+    if (!email.body.contains(block)) return;
+    block.src = image.url;
+    if (!block.alt || block.alt === "Add an image") block.alt = image.filename;
+    commit();
+    message("Image added.");
+}
+
+find("builder-upload").addEventListener("change", async (event) => {
+    const file = event.target.files[0];
+    const block = selected;
+    if (!file || uploading || saving) return;
+    uploading = true;
+    save.disabled = true;
+    message("Uploading image…");
+    try {
+        setImage(block, await uploadImage(api, csrf, file));
+    } catch (error) {
+        message(error.message);
+    } finally {
         uploading = false;
         save.disabled = false;
-        imageInput.value = "";
+        event.target.value = "";
     }
-
-    editor.on("load", () => {
-        const panels = editor.Panels;
-        panels.removeButton("options", "export-template");
-        panels.removeButton("options", "gjs-open-import-template");
-        editor.runCommand("open-blocks");
-        rememberCanvas();
-        editor.clearDirtyCount();
-        save.disabled = false;
-        sourceButton.disabled = false;
-        message("Drag blocks into the email, double-click text to edit, or drop an image onto the canvas.");
-        const connectCanvasDrop = () => {
-            const canvas = editor.Canvas.getDocument();
-            if (canvas && !canvas.documentElement.dataset.fileDrop) {
-                canvas.documentElement.dataset.fileDrop = "ready";
-                fileDrop(canvas, (files, node) => {
-                    const components = wrapper.find("*");
-                    for (let element = node; element && element !== canvas.body; element = element.parentElement) {
-                        const target = components.find(component => component.getEl() === element);
-                        if (target) return uploadFiles(files, true, target);
-                    }
-                    return uploadFiles(files);
-                });
-            }
-        };
-        connectCanvasDrop();
-        editor.on("canvas:frame:load:body", connectCanvasDrop);
-    });
-
-    fileDrop(builder, (files) => uploadFiles(files));
-    imageInput.addEventListener("change", () => uploadFiles([...imageInput.files]));
-    builder.querySelectorAll("[data-builder-panel]").forEach((button) => {
-        button.addEventListener("click", () => {
-            const panel = button.dataset.builderPanel;
-            const panelButton = editor.Panels.getButton("views", panel);
-            if (panelButton) panelButton.set("active", true);
-            else editor.runCommand(panel);
-            if (button.dataset.builderPanel === "open-sm" && !editor.getSelected()) {
-                message("Select a block to change its font, colors, dimensions, or spacing.");
-            }
-        });
-    });
-    document.querySelector("#builder-undo").addEventListener("click", () => editor.UndoManager.undo());
-    document.querySelector("#builder-redo").addEventListener("click", () => editor.UndoManager.redo());
-    document.querySelector("#builder-link").addEventListener("click", () => {
-        let component = editor.getSelected();
-        while (component && component !== wrapper && !component.is("link")) component = component.parent();
-        if (!component?.is("link")) {
-            message("Select a link or button in the email, then choose Edit link.");
-            return;
-        }
-        const current = component.getAttributes().href || "";
-        if (current === unsubscribe) {
-            message("AutoSponder fills this unsubscribe link for each recipient.");
-            return;
-        }
-        const url = window.prompt("Link URL", current);
-        if (url === null) return;
-        if (!/^(https?:\/\/|mailto:|tel:|#)/i.test(url.trim())) {
-            message("Enter an HTTP, HTTPS, mailto, or tel destination.");
-            return;
-        }
-        component.addAttributes({href: url.trim()});
-        message("Link updated.");
-    });
-    document.querySelector("#builder-assets").addEventListener("click", async () => {
-        const selected = editor.getSelected();
-        try {
-            const {images} = await mediaRequest(api);
-            editor.AssetManager.getAll().reset();
-            images.forEach(addAsset);
-            editor.AssetManager.open({
-                types: ["image"],
-                select(asset, complete) {
-                    if (!complete) return;
-                    insertImage({url: asset.getSrc(), filename: asset.get("name") || "Email image"}, selected);
-                    editor.AssetManager.close();
-                },
+});
+find("builder-assets").addEventListener("click", async () => {
+    const block = selected;
+    mediaItems.textContent = "Loading images…";
+    mediaDialog.showModal();
+    try {
+        const {images} = await mediaRequest(api);
+        mediaItems.replaceChildren();
+        if (!images.length) mediaItems.textContent = "No images yet. Use Upload image to add one.";
+        images.forEach(image => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "quiet";
+            const thumbnail = document.createElement("img");
+            thumbnail.src = image.url;
+            thumbnail.alt = "";
+            button.append(thumbnail, image.filename);
+            button.addEventListener("click", () => {
+                setImage(block, image);
+                mediaDialog.close();
             });
-        } catch (error) {
-            message(error.message);
-        }
-    });
-
-    function renderEmail() {
-        if (sourceHtml && editor.getHtml() === initialMarkup && editor.getCss() === initialStyles) return sourceHtml;
-        const inlined = editor.runCommand("gjs-get-inlined-html", {
-            juiceOpts: {preserveMediaQueries: true, preserveFontFaces: true},
+            mediaItems.append(button);
         });
-        if (typeof inlined !== "string" || !inlined.trim()) throw new Error("The email is empty. Add a block before saving.");
-        const doc = parseEmail(inlined);
-        const content = doc.querySelector("body");
-        for (const [name, value] of Object.entries(wrapper.getAttributes())) {
-            if (!["id", "style", "contenteditable"].includes(name) && typeof value === "string") {
-                content.setAttribute(name, value);
-            }
-        }
-        for (const [name, value] of Object.entries(wrapper.getStyle())) {
-            content.style.setProperty(name, value);
-        }
-        if (!content.innerHTML.includes(unsubscribe)) {
-            const footer = doc.ownerDocument.createElement("p");
-            footer.setAttribute("style", "text-align:center;font:13px Arial,sans-serif");
-            const link = doc.ownerDocument.createElement("a");
-            link.setAttribute("href", unsubscribe);
-            link.textContent = "Unsubscribe";
-            footer.append(link);
-            content.append(footer);
-        }
-        const renderedHead = doc.querySelector("head");
-        const contents = renderedHead.innerHTML;
-        renderedHead.innerHTML = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
-        renderedHead.insertAdjacentHTML("beforeend", contents);
-        const licenseNotice = sourceHtml.match(/<!--\s*MIT License[\s\S]*?-->/)?.[0] || "";
-        return "<!doctype html>\n" + licenseNotice + "\n" + doc.outerHTML;
+    } catch (error) {
+        mediaItems.textContent = error.message;
     }
+});
 
-    function checkSize(html) {
-        if (html.length > 500000) throw new Error("The email is too large. Upload images to the Media Library instead of pasting image data.");
-        return html;
+function output() {
+    if (html.length > 500000) throw new Error("The email is too large. Use the Media Library for images.");
+    if (!email.body.textContent.trim() && !email.body.querySelector("img,hr")) {
+        throw new Error("Add content before saving or previewing the email.");
     }
-
-    function output() {
-        return checkSize(renderEmail());
-    }
-
-    sourceButton.addEventListener("click", () => {
-        try {
-            if (uploading || saving) return;
-            sourceField.value = output();
-            sourceError.hidden = true;
-            sourceDialog.showModal();
-        } catch (error) {
-            message(error.message);
-        }
-    });
-    document.querySelector("#builder-source-cancel").addEventListener("click", () => sourceDialog.close());
-    document.querySelector("#builder-source-form").addEventListener("submit", (event) => {
-        event.preventDefault();
-        try {
-            const html = checkSize(sourceField.value);
-            if (!html.trim()) throw new Error("Enter the email HTML.");
-            if (html !== output()) {
-                const doc = parseEmail(html);
-                const newBody = doc.querySelector("body");
-                if (!newBody.innerHTML.trim()) throw new Error("The HTML must contain email content.");
-                editor.select(null);
-                editor.setComponents(newBody.innerHTML);
-                editor.setStyle(emailStyles(doc));
-                setBodyAttributes(newBody);
-                sourceHtml = html;
-                rememberCanvas();
-                editor.UndoManager.clear();
-                message("HTML applied. Choose Save template to keep your changes.");
-            }
-            sourceDialog.close();
-        } catch (error) {
-            sourceError.textContent = error.message;
-            sourceError.hidden = false;
-        }
-    });
-
-    function openPreview(mode) {
-        try {
-            previewRequest.elements.html.value = output();
-            previewMode = editor.getDevice();
-            editor.setDevice(mode);
-            preview.classList.toggle("mobile", mode === "Mobile portrait");
-            preview.showModal();
-            previewRequest.requestSubmit();
-        } catch (error) {
-            message(error.message);
-        }
-    }
-    document.querySelector("#desktop-preview").addEventListener("click", () => openPreview("Desktop"));
-    document.querySelector("#mobile-preview").addEventListener("click", () => openPreview("Mobile portrait"));
-    preview.addEventListener("close", () => editor.setDevice(previewMode || "Desktop"));
-    let saving = false;
-    form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        if (saving) return;
-        try {
-            if (uploading) throw new Error("Wait for the image upload to finish.");
-            htmlField.value = output();
-            message("Saving email…");
-            save.disabled = true;
-            saving = true;
-            const response = await fetch(form.action, {method: "POST", body: new FormData(form)});
-            const data = await response.json().catch(() => ({}));
-            if (!response.ok || !data.redirect) {
-                throw new Error(data.error || "The email could not be saved. Your edits are still open.");
-            }
-            window.location.assign(data.redirect);
-        } catch (error) {
-            message(error.message);
-            save.disabled = uploading;
-            saving = false;
-        }
-    });
-    window.addEventListener("pageshow", (event) => {
-        if (event.persisted) {
-            saving = false;
-            save.disabled = uploading;
-        }
-    });
+    return html;
 }
 
-try {
-    configureEditor();
-} catch (error) {
-    message(`The visual editor could not start. ${error.message}`);
+find("builder-source").addEventListener("click", () => {
+    try {
+        if (blockEdited) applyBlock();
+        sourceField.value = html;
+        find("builder-source-error").hidden = true;
+        sourceDialog.showModal();
+    } catch (error) {
+        message(error.message);
+    }
+});
+find("builder-source-cancel").addEventListener("click", () => sourceDialog.close());
+find("builder-source-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const next = sourceField.value;
+    if (!next.trim() || next.length > 500000) {
+        const error = find("builder-source-error");
+        error.textContent = "Enter email HTML of up to 500,000 characters.";
+        error.hidden = false;
+        return;
+    }
+    if (next !== html) {
+        email = parse(next);
+        selected = undefined;
+        record(next);
+        message("HTML applied. Save the template to keep your changes.");
+    }
+    sourceDialog.close();
+});
+
+function openPreview(mobile) {
+    try {
+        if (blockEdited) applyBlock();
+        previewRequest.elements.html.value = output();
+        preview.classList.toggle("mobile", mobile);
+        preview.showModal();
+        previewRequest.requestSubmit();
+    } catch (error) {
+        message(error.message);
+    }
 }
+find("desktop-preview").addEventListener("click", () => openPreview(false));
+find("mobile-preview").addEventListener("click", () => openPreview(true));
+
+form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (saving || uploading) return;
+    try {
+        if (blockEdited) applyBlock();
+        htmlField.value = output();
+        message("Saving email…");
+        save.disabled = true;
+        saving = true;
+        const response = await fetch(form.action, {method: "POST", body: new FormData(form)});
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.redirect) throw new Error(data.error || "The email could not be saved. Your edits are still open.");
+        window.location.assign(data.redirect);
+    } catch (error) {
+        message(error.message);
+        save.disabled = false;
+        saving = false;
+    }
+});
+window.addEventListener("pageshow", (event) => {
+    if (event.persisted) {
+        saving = false;
+        save.disabled = uploading;
+    }
+});
+
+renderCanvas();
+save.disabled = false;
+find("builder-source").disabled = false;
+message("Drag or click a block to add it. Select a block in the email to edit it.");

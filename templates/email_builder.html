@@ -1,5 +1,4 @@
 {% set item = source or forms %}
-<link rel="stylesheet" href="{{ url_for('static', filename='vendor/email-builder/grapes.min.css') }}">
 <section class="card email-builder" id="email-builder" data-media-api="{{ url_for('media_collection') }}">
   <div class="split">
     <h2>{{ 'Customize a copy' if source else 'Edit template' if forms else 'Create email' }}</h2>
@@ -24,21 +23,45 @@
     <textarea id="template-html" name="html" hidden>{{ item.html if item else '' }}</textarea>
   </form>
   <div class="builder-toolbar" aria-label="Email editing tools">
-    <button type="button" class="quiet" data-builder-panel="open-blocks">Blocks</button>
-    <button type="button" class="quiet" data-builder-panel="open-layers">Layers</button>
-    <button type="button" class="quiet" data-builder-panel="open-sm">Styles</button>
-    <button type="button" class="quiet" id="builder-undo">Undo</button>
-    <button type="button" class="quiet" id="builder-redo">Redo</button>
-    <button type="button" class="quiet" id="builder-link">Edit link</button>
     <button type="button" class="quiet" id="builder-source" disabled>HTML source</button>
-    <button type="button" class="quiet" id="builder-assets">Media Library</button>
-    <label class="template-button" for="builder-upload">Upload image</label>
-    <input id="builder-upload" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple>
+    <button type="button" class="quiet" id="builder-undo" disabled>Undo</button>
+    <button type="button" class="quiet" id="builder-redo" disabled>Redo</button>
     <button type="button" class="quiet" id="desktop-preview">Desktop preview</button>
     <button type="button" class="quiet" id="mobile-preview">Mobile preview</button>
   </div>
   <p id="builder-status" class="muted" role="status" aria-live="polite">Loading editor…</p>
-  <div id="builder-canvas"></div>
+  <div class="email-workspace">
+    <aside class="email-palette" aria-labelledby="email-blocks-title">
+      <h3 id="email-blocks-title">Add a block</h3>
+      <button type="button" class="quiet" data-email-add="text" draggable="true">Text</button>
+      <button type="button" class="quiet" data-email-add="image" draggable="true">Image</button>
+      <button type="button" class="quiet" data-email-add="button" draggable="true">Button</button>
+      <button type="button" class="quiet" data-email-add="divider" draggable="true">Divider</button>
+    </aside>
+    <iframe id="builder-canvas" title="Email canvas" sandbox="allow-same-origin" referrerpolicy="no-referrer"></iframe>
+    <aside class="email-inspector" aria-labelledby="email-inspector-title">
+      <h3 id="email-inspector-title">Edit block</h3>
+      <p id="email-selection-hint" class="muted">Select something in the email to edit it.</p>
+      <form id="email-block-form" hidden>
+        <div id="email-block-fields"></div>
+        <div id="email-image-tools" hidden>
+          <button type="button" class="quiet" id="builder-assets">Media Library</button>
+          <label class="template-button" for="builder-upload">Upload image</label>
+          <input id="builder-upload" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+        </div>
+        <button type="submit" id="email-block-apply">Apply changes</button>
+        <div class="email-block-actions">
+          <button type="button" class="quiet" id="email-move-up">Move up</button>
+          <button type="button" class="quiet" id="email-move-down">Move down</button>
+          <button type="button" class="quiet" id="email-remove-block">Remove</button>
+        </div>
+      </form>
+    </aside>
+  </div>
+  <dialog id="builder-media-dialog" aria-labelledby="builder-media-title">
+    <div class="split"><h2 id="builder-media-title">Media Library</h2><form method="dialog"><button class="quiet">Close</button></form></div>
+    <div id="builder-media-items"></div>
+  </dialog>
   <dialog id="builder-source-dialog" aria-labelledby="builder-source-title">
     <h2 id="builder-source-title">HTML source</h2>
     <form method="dialog" id="builder-source-form">
@@ -60,6 +83,4 @@
   </form>
 </section>
 <script src="{{ url_for('static', filename='vendor/email-builder/purify.min.js') }}" defer></script>
-<script src="{{ url_for('static', filename='vendor/email-builder/grapes.min.js') }}" defer></script>
-<script src="{{ url_for('static', filename='vendor/email-builder/grapesjs-preset-newsletter.js') }}" defer></script>
 <script src="{{ url_for('static', filename='template-editor.js') }}" type="module"></script>
