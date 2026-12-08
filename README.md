@@ -16,6 +16,8 @@ CSV files can contain `email` and optional `first_name`, `last_name`, and `statu
 
 ## Email operations
 
+Use **Sender Settings** to edit the display name for the configured SES sender email or save names for other verified addresses. Names are saved per email address in PostgreSQL. The address used for delivery comes from the existing `SES_FROM_EMAIL` setting. The default for `hello@tshirthelpdesk.com` is **Gary from T-Shirt Help Desk**. Save a blank name to display only the address.
+
 Starting or deploying the dashboard never sends email. The existing `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, and `SES_FROM_EMAIL` variables are used by the SES sender. When explicitly ready to enable sending, set `EMAIL_SENDING_ENABLED=true` and deliberately run `python -m flask --app app send-due --limit 100` in a process with the service environment. This processes due campaigns and active sequences. There is no scheduled runner in Phase 1. A message with an uncertain outcome remains in `sending` for reconciliation, avoiding automatic duplicate sends. Campaigns move to `sent` when all queued recipients have been processed. Check email history for individual delivery outcomes.
 
 **Send Now** on Campaigns opens a review for the selected newsletter and email list. Confirm to send that campaign immediately, using the existing `EMAIL_SENDING_ENABLED=true` setting. Keep the review page open while it processes recipients. If you leave, open **Send progress** to continue the queued recipients. The immediate send does not enqueue other campaigns or autoresponder steps.

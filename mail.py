@@ -9,6 +9,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from db import connect, unsubscribe
 from media import MEDIA_LOCK
+from sender import format_sender, sender_email, sender_name
 
 
 def enqueue(db):
@@ -40,16 +41,23 @@ def enqueue(db):
 def sending_config():
     if not sending_enabled():
         raise click.ClickException("Email sending is disabled.")
-    sender = os.environ.get("SES_FROM_EMAIL")
+    email = sender_email()
     region = os.environ.get("AWS_REGION")
     base = os.environ.get("APP_BASE_URL", "https://autorespond-production.up.railway.app").rstrip("/")
     url = urlsplit(base)
-    if not sender or not region or url.scheme != "https" or not url.hostname or url.path or url.query or url.fragment:
+    if not email or not region or url.scheme != "https" or not url.hostname or url.path or url.query or url.fragment:
         raise click.ClickException("Set SES_FROM_EMAIL, AWS_REGION, and a valid HTTPS APP_BASE_URL.")
     client = boto3.client("sesv2", region_name=region, config=Config(
         connect_timeout=5, read_timeout=15, retries={"total_max_attempts": 1},
     ))
-    return client, sender, base
+    return client, email, base
+
+
+def outgoing_sender(db, email):
+    try:
+        return format_sender(email, sender_name(db, email))
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
 
 
 def sending_enabled():
@@ -57,8 +65,9 @@ def sending_enabled():
 
 
 def send_due(limit):
-    client, sender, base = sending_config()
+    client, email, base = sending_config()
     with connect() as db:
+        sender = outgoing_sender(db, email)
         if not db.execute("SELECT pg_try_advisory_lock(681270236) AS locked").fetchone()["locked"]:
             raise click.ClickException("A send run is already in progress.")
         enqueue(db)
@@ -82,8 +91,9 @@ def send_due(limit):
 
 
 def send_campaign_batch(campaign_id, start=False):
-    client, sender, base = sending_config()
+    client, email, base = sending_config()
     with connect() as db:
+        sender = outgoing_sender(db, email)
         if not db.execute("SELECT pg_try_advisory_lock(681270236) AS locked").fetchone()["locked"]:
             raise click.ClickException("A send is already in progress. Try again shortly.")
         db.execute("SELECT pg_advisory_xact_lock_shared(%s)", (MEDIA_LOCK,))
