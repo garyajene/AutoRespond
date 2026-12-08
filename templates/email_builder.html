@@ -1,8 +1,12 @@
 {% set item = source or forms %}
 <section class="card email-builder" id="email-builder" data-media-api="{{ url_for('media_collection') }}">
   <div class="split">
-    <h2>{{ 'Customize a copy' if source else 'Edit template' if forms else 'Create email' }}</h2>
+    <h2>{{ 'Customize a copy' if source else 'Edit template' if forms else 'Create custom email' if category == 'Custom' else 'Create email' }}</h2>
+    {% if custom_gallery and rows %}
+    <a href="#saved-custom-emails">Saved custom emails</a>
+    {% elif not custom_gallery %}
     <a href="{{ gallery_url }}">Back to templates</a>
+    {% endif %}
   </div>
   {% if item %}<p class="muted">{{ item.name }}</p>{% endif %}
   {% if item and item.category in ('Authentication', 'Account', 'Transactional') %}
@@ -19,6 +23,7 @@
         {% for option in TEMPLATE_CATEGORIES %}<option{% if (item and option == item.category) or (not item and option == 'Custom') %} selected{% endif %}>{{ option }}</option>{% endfor %}
       </select></label>
       <button id="builder-save" type="submit" disabled>{{ 'Save and select template' if picker else 'Save as New Template' if source else 'Save template' }}</button>
+      {% if not picker %}<button type="submit" class="quiet" name="intent" value="campaign" disabled>Create campaign</button>{% endif %}
     </div>
     <textarea id="template-html" name="html" hidden>{{ item.html if item else '' }}</textarea>
   </form>
