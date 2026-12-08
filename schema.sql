@@ -1,3 +1,7 @@
+CREATE TABLE IF NOT EXISTS sender_names (
+    email text PRIMARY KEY CHECK (email = lower(email)),
+    display_name text NOT NULL CHECK (char_length(display_name) <= 100)
+);
 CREATE TABLE IF NOT EXISTS contacts (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     email text NOT NULL UNIQUE CHECK (email = lower(email)),

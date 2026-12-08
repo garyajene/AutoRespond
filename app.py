@@ -19,6 +19,8 @@ from db import connect, initialize, unsubscribe
 from media import MEDIA_LOCK, filename, image_details, image_in_use, read_upload
 from template_library import CATALOG
 
+from sender import MAX_SENDER_NAME_LENGTH, clean_sender_name, mailbox, sender_email, sender_names
+
 app = Flask(__name__)
 password = os.getenv("ADMIN_PASSWORD", "")
 if len(password) >= 16:
@@ -33,7 +35,7 @@ if os.getenv("RAILWAY_ENVIRONMENT_ID"):
     app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
 
 EMAIL = re.compile(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+")
-VIEWS = ("overview", "contacts", "campaigns", "templates", "autoresponders", "media-library")
+VIEWS = ("overview", "contacts", "campaigns", "templates", "autoresponders", "media-library", "sender-settings")
 TEMPLATE_CATEGORIES = (
     "Newsletter", "Marketing", "Product Announcements", "Welcome", "Ecommerce",
     "Transactional", "Account", "Authentication", "Custom",
@@ -162,6 +164,17 @@ def dashboard(section="overview"):
         abort(404)
     if section == "media-library":
         return render_template("dashboard.html", section=section, VIEWS=VIEWS)
+    if section == "sender-settings":
+        email = sender_email().lower()
+        with connect() as db:
+            names = sender_names(db)
+        if email:
+            names.setdefault(email, "")
+        return render_template(
+            "dashboard.html", section=section, VIEWS=VIEWS, active_sender=email,
+            sender_names=sorted(names.items(), key=lambda item: (item[0] != email, item[0])),
+            max_sender_name_length=MAX_SENDER_NAME_LENGTH,
+        )
     try:
         page = max(1, min(1000000, int(request.args.get("page", 1))))
         selected = int(request.args["edit"]) if request.args.get("edit") else None
@@ -438,6 +451,7 @@ def import_too_large(error):
 @admin
 def manage(section, action):
     actions = {
+        "sender-settings": {"save"},
         "contacts": {"add", "import", "update", "create-list"},
         "campaigns": {"save"},
         "templates": {"save"},
@@ -455,6 +469,14 @@ def manage(section, action):
         with connect() as db:
             if section == "contacts":
                 message = manage_contacts(db, action)
+            elif section == "sender-settings":
+                email = mailbox(request.form.get("sender_email", "").strip()).addr_spec.lower()
+                name = clean_sender_name(request.form.get("sender_name", ""))
+                db.execute("""
+                    INSERT INTO sender_names(email, display_name) VALUES (%s, %s)
+                    ON CONFLICT (email) DO UPDATE SET display_name=excluded.display_name
+                    """, (email, name))
+                message = "Sender name saved."
             else:
                 message = save_content(db, section, action)
     except UnicodeError:
