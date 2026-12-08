@@ -10,7 +10,7 @@ from functools import wraps
 
 import click
 from flask import (
-    Flask, Response, abort, flash, redirect, render_template, request, session, url_for,
+    Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for,
 )
 from werkzeug.middleware.proxy_fix import ProxyFix
 from psycopg import Error, OperationalError
@@ -61,7 +61,7 @@ def security_headers(response):
             response.headers["Content-Security-Policy"] += "; frame-src 'self'"
         if section == "templates":
             response.headers["Content-Security-Policy"] += "; img-src 'self'"
-            if any(request.args.get(key) for key in ("use", "edit", "campaign_email", "step_email", "build")):
+            if g.get("show_email_builder"):
                 response.headers["Content-Security-Policy"] = (
                     response.headers["Content-Security-Policy"]
                     .replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
@@ -204,6 +204,11 @@ def dashboard(section="overview"):
                 rows = rows[:50]
         elif section == "campaigns":
             rows = db.execute("SELECT * FROM campaigns ORDER BY id DESC").fetchall()
+            campaign_template_id = request.args.get("template_id", type=int) if selected is None else None
+            if selected is None and "template_id" in request.args and not any(
+                item["id"] == campaign_template_id for item in templates
+            ):
+                abort(404)
         elif section == "autoresponders":
             rows = db.execute("SELECT * FROM sequences ORDER BY id DESC").fetchall()
             steps = db.execute("SELECT * FROM sequence_steps ORDER BY day").fetchall()
@@ -239,6 +244,8 @@ def dashboard(section="overview"):
                 return redirect(url_for("dashboard", section="templates", use=forms["id"], picker=1 if picker else None))
             if (editor := source or forms) and not editor.get("html"):
                 editor["html"] = db.execute("SELECT html FROM templates WHERE id=%s", (editor["id"],)).fetchone()["html"]
+            custom_gallery = category == "Custom" and not (query or blank or editor or preview or chosen)
+            g.show_email_builder = not (preview or chosen) and bool(editor or blank or custom_gallery)
             rows = [
                 item for item in templates
                 if (not category or item["category"] == category)
@@ -476,7 +483,9 @@ def manage(section, action):
                 return {"redirect": destination} if builder_save else redirect(destination)
             flash("Template saved.")
             if builder_save:
-                return {"redirect": url_for("dashboard", section="templates", edit=message)}
+                if request.form.get("intent") == "campaign":
+                    return {"redirect": url_for("dashboard", section="campaigns", template_id=message)}
+                return {"redirect": url_for("dashboard", section="templates", edit=message, category=request.form.get("category") or None)}
         elif section == "campaigns":
             if review_send:
                 return redirect(url_for("campaign_send", campaign_id=message))

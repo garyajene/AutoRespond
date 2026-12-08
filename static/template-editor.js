@@ -4,7 +4,7 @@ const find = (id) => document.getElementById(id);
 const builder = find("email-builder");
 const form = find("template-editor");
 const htmlField = find("template-html");
-const save = find("builder-save");
+const saveButtons = form.querySelectorAll('button[type="submit"]');
 const status = find("builder-status");
 const canvas = find("builder-canvas");
 const blockForm = find("email-block-form");
@@ -67,11 +67,41 @@ const undo = [];
 const redo = [];
 
 function parse(value) {
-    return new DOMParser().parseFromString(value, "text/html");
+    const model = new DOMParser().parseFromString(value, "text/html");
+    // Imported fragments can have words and links directly under <body>.
+    // Give each run a canvas block. The original source stays in html until edited.
+    const run = [];
+    function wrapRun() {
+        if (run.some(node => node.nodeType === Node.TEXT_NODE && node.data.trim())) {
+            const block = model.createElement("div");
+            block.dataset.emailBlock = "text";
+            const inlineNeighbor = [run[0].previousSibling, run.at(-1).nextSibling]
+                .some(node => node?.nodeType === Node.ELEMENT_NODE && node.matches(inlineTags + ",img"));
+            if (inlineNeighbor) block.style.display = "inline";
+            run[0].before(block);
+            for (const node of run) block.append(node);
+        }
+        run.length = 0;
+    }
+    for (const node of [...model.body.childNodes]) {
+        const inline = node.nodeType === Node.ELEMENT_NODE && node.matches(inlineTags) &&
+            !node.matches(`[data-email-block],a[href="${unsubscribe}"]`) &&
+            !(node.matches("a") && node.style.background) &&
+            !node.querySelector(`:not(${inlineTags}),[data-email-block],a[href="${unsubscribe}"]`) &&
+            !node.innerHTML.includes("<!--");
+        if (node.nodeType === Node.TEXT_NODE || inline) run.push(node);
+        else wrapRun();
+    }
+    wrapRun();
+    return model;
 }
 
 function message(value) {
     status.textContent = value;
+}
+
+function updateSaveButtons() {
+    for (const button of saveButtons) button.disabled = uploading || saving;
 }
 
 function textNodes(block) {
@@ -909,7 +939,7 @@ find("builder-upload").addEventListener("change", async (event) => {
     const block = selected;
     if (!file || uploading || saving) return;
     uploading = true;
-    save.disabled = true;
+    updateSaveButtons();
     message("Uploading image…");
     try {
         setImage(block, await uploadImage(api, csrf, file));
@@ -917,7 +947,7 @@ find("builder-upload").addEventListener("change", async (event) => {
         message(error.message);
     } finally {
         uploading = false;
-        save.disabled = false;
+        updateSaveButtons();
         event.target.value = "";
     }
 });
@@ -1035,27 +1065,28 @@ form.addEventListener("submit", async (event) => {
     if (saving || uploading || !blockForm.reportValidity()) return;
     try {
         htmlField.value = output();
+        const submission = new FormData(form, event.submitter);
         message("Saving email…");
-        save.disabled = true;
         saving = true;
-        const response = await fetch(form.action, {method: "POST", body: new FormData(form)});
+        updateSaveButtons();
+        const response = await fetch(form.action, {method: "POST", body: submission});
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.redirect) throw new Error(data.error || "The email could not be saved. Your edits are still open.");
         window.location.assign(data.redirect);
     } catch (error) {
         message(error.message);
-        save.disabled = false;
         saving = false;
+        updateSaveButtons();
     }
 });
 window.addEventListener("pageshow", (event) => {
     if (event.persisted) {
         saving = false;
-        save.disabled = uploading;
+        updateSaveButtons();
     }
 });
 
 renderCanvas();
-save.disabled = false;
+updateSaveButtons();
 find("builder-source").disabled = false;
 message("Click text to type directly in the email. Highlight words to format or link them.");

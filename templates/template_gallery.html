@@ -27,13 +27,19 @@
     <button type="submit">Search</button>
     {% if query %}<a href="{{ url_for('dashboard', section='templates', picker=1 if picker else none, category=category or none) }}">Clear search</a>{% endif %}
   </form>
-  {% if not picker %}<a class="template-button new-email" href="{{ url_for('dashboard', section='templates', build=1) }}">Create blank email</a>{% endif %}
+  {% if not custom_gallery and (not picker or category == 'Custom') %}
+  <a class="template-button new-email" href="{{ url_for('dashboard', section='templates', build=1, picker=1 if picker else none, category=category or none) }}">{{ 'Create custom email' if category == 'Custom' else 'Create blank email' }}</a>
+  {% endif %}
   <nav class="pills" aria-label="Template categories">
     {% for option in ('',) + TEMPLATE_CATEGORIES %}
     <a class="pill list-link" {% if category == option %}aria-current="page"{% endif %} href="{{ url_for('dashboard', section='templates', picker=1 if picker else none, category=option or none, q=query or none) }}">{{ option or 'All templates' }}</a>
     {% endfor %}
   </nav>
 </section>
+{% if custom_gallery %}
+{% include 'email_builder.html' %}
+{% if rows %}<h2 id="saved-custom-emails">Saved custom emails</h2>{% endif %}
+{% endif %}
 {% if rows %}
 <div class="template-grid">
   {% for item in rows %}
@@ -58,7 +64,7 @@
   {% endfor %}
 </div>
 {% else %}
-<p class="card muted">{{ 'No matching templates.' if category or query else 'No templates saved yet.' }}</p>
+<p class="card muted">{{ 'No saved custom emails yet.' if custom_gallery else 'No matching templates.' if category or query else 'No templates saved yet.' }}</p>
 {% endif %}
 {% if not picker %}
 <details class="card template-create">
